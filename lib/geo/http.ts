@@ -1,6 +1,10 @@
 // Запрос к гео-порталу: слот ограничителя → fetch с таймаутом → классификация ошибки.
 // Сброс/отказ соединения блокирует хост на HOST_BACKOFF_MS. Ничего не бросает наружу.
 
+import { request as httpsRequest } from "node:https";
+import { rootCertificates } from "node:tls";
+
+import { RAPIDSSL_TLS_RSA_CA_G1 } from "@/lib/geo/certs";
 import { blockHost, reserveSlot, type GeoHost } from "@/lib/geo/limiter";
 
 export const GEO_TIMEOUT_MS = 10_000;
@@ -24,6 +28,28 @@ export function classifyError(e: unknown): FetchFail {
   return "network";
 }
 
+// GET через node:https с системными корнями + недостающим промежуточным сертификатом gislocal.md
+// (lib/geo/certs.ts). Проверка сертификата остаётся включённой.
+const GISLOCAL_CA = [...rootCertificates, RAPIDSSL_TLS_RSA_CA_G1];
+
+export const gislocalFetch: typeof fetch = (input, init) =>
+  new Promise<Response>((resolve, reject) => {
+    const url = new URL(String(input));
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    const req = httpsRequest(url, { method: "GET", headers, ca: GISLOCAL_CA, signal: init?.signal ?? undefined }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => resolve(new Response(Buffer.concat(chunks), { status: res.statusCode && res.statusCode >= 200 && res.statusCode <= 599 ? res.statusCode : 502 })));
+      res.on("error", reject);
+    });
+    req.on("error", (e: Error & { code?: string }) => {
+      // Таймаут через AbortSignal: node:https бросает AbortError — приводим к TimeoutError.
+      if (e.name === "AbortError" && init?.signal?.aborted) reject(Object.assign(new Error("timeout"), { name: "TimeoutError" }));
+      else reject(e);
+    });
+    req.end();
+  });
+
 export type GeoFetchDeps = {
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
@@ -39,7 +65,8 @@ export async function geoFetch(url: string, deps: GeoFetchDeps = {}): Promise<Ge
   if (!slot.ok) return { ok: false, kind: slot.reason };
   if (slot.waitMs > 0) await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(slot.waitMs);
   try {
-    const res = await (deps.fetchImpl ?? fetch)(url, {
+    const transport = deps.fetchImpl ?? (host === "gislocal.md" ? gislocalFetch : fetch);
+    const res = await transport(url, {
       headers: { "User-Agent": UA },
       signal: AbortSignal.timeout(deps.timeoutMs ?? GEO_TIMEOUT_MS),
       cache: "no-store",

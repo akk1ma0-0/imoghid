@@ -12,6 +12,8 @@ import {
 } from "@/lib/geo/blocks-meta";
 import type { ApartamenteData, EvalBuilding, EvaluareData, Utilities } from "@/lib/geo/evaluare";
 import type { ConstructieView } from "@/lib/geo/constructii";
+import type { PlanuriData } from "@/lib/geo/planuri";
+import type { ZonareData } from "@/lib/geo/zonare";
 import { formatCadKey } from "@/lib/geo/format";
 
 // Гео-блоки под результатом RBI: открытые данные (geodata.gov.md, gislocal.md, soluri.gov.md).
@@ -31,12 +33,14 @@ type ApiRes = {
 type Loaded = { kind: "loading" } | { kind: "done"; res: ApiRes } | { kind: "error"; text: string };
 
 // Порядок блоков на экране. «Apartamente» — кнопка внутри «Evaluare fiscală».
-const ORDER: GeoBlockId[] = ["evaluare", "constructii"];
+const ORDER: GeoBlockId[] = ["evaluare", "constructii", "zonare", "planuri"];
 
 const NO_DATA_TEXT: Partial<Record<GeoBlockId, string>> = {
   evaluare: "Nu sunt date de evaluare pentru acest teren.",
   apartamente: "Nu sunt apartamente în datele de evaluare.",
   constructii: "Nu sunt construcții înregistrate pe acest teren.",
+  zonare: "Nu sunt date de zonare pentru acest teren sau pentru această localitate.",
+  planuri: "Nu sunt planuri urbanistice (PUZ/PUD) înregistrate pentru acest teren. Datele sunt disponibile doar pentru mun. Chișinău.",
 };
 
 async function loadBlock(block: GeoBlockId, cad: string): Promise<Loaded> {
@@ -223,6 +227,64 @@ function ConstructiiView({ list }: { list: ConstructieView[] }) {
   );
 }
 
+function ZoneText({ text }: { text: string }) {
+  const [full, setFull] = useState(false);
+  const short = text.length > 700 && !full;
+  return (
+    <div style={{ fontSize: 12.5, color: "var(--ink2)", whiteSpace: "pre-line", lineHeight: 1.5 }}>
+      {short ? `${text.slice(0, 700)}…` : text}
+      {text.length > 700 && (
+        <div>
+          <button type="button" className="btn" style={{ marginTop: 6, height: 30, fontSize: 12 }} onClick={() => setFull(!full)}>
+            {full ? "Mai puțin" : "Textul complet RLU"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ZonareView({ data }: { data: ZonareData }) {
+  return (
+    <div>
+      {data.multiple && (
+        <div className="note note-warn" style={{ marginTop: 8 }}>
+          Terenul se află în mai multe zone.
+        </div>
+      )}
+      {data.historicalNote && (
+        <div className="note note-warn" style={{ marginTop: 8 }}>
+          Pentru zona istorică RLU nu se aplică până la aprobarea PUZ.
+        </div>
+      )}
+      {data.zones.map((z) => (
+        <Sub key={z.code} title={`Zona ${z.code}`}>
+          <ZoneText text={z.text} />
+        </Sub>
+      ))}
+    </div>
+  );
+}
+
+function PlanuriView({ data }: { data: PlanuriData }) {
+  return (
+    <div style={{ marginTop: 8 }}>
+      {data.docs.map((d, i) => (
+        <div key={i} style={{ padding: "6px 0", borderTop: i ? "1px solid var(--line, #eef0f2)" : undefined }}>
+          <Rows
+            rows={[
+              ["Tip", txt(d.tip)],
+              ["Zona", txt(d.zona)],
+              ["Etapa", txt(d.etapa)],
+              ["Decizie", d.decizie ? `nr. ${d.decizie.nr} din ${d.decizie.data}` : "—"],
+            ]}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Notes({ block, res }: { block: GeoBlockId; res: ApiRes }) {
   const meta = BLOCK_META[block];
   return (
@@ -241,6 +303,10 @@ function renderOk(block: GeoBlockId, data: unknown, cad: string): ReactNode {
       return <EvaluareView data={data as EvaluareData} cad={cad} />;
     case "constructii":
       return <ConstructiiView list={(data as { buildings: ConstructieView[] }).buildings} />;
+    case "zonare":
+      return <ZonareView data={data as ZonareData} />;
+    case "planuri":
+      return <PlanuriView data={data as PlanuriData} />;
     default:
       return null;
   }
