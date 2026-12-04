@@ -90,6 +90,15 @@ describe("гео-ядро (БД)", { skip: !enabled && "DB_TESTS!=1" }, () => {
     assert.equal(ex.status, "unavailable");
   });
 
+  it("очистка кэша: удаляются строки, истёкшие больше 7 дней назад", async () => {
+    const now = new Date();
+    await prisma.geoCache.create({ data: { block, key: "old", status: "ok", expiresAt: new Date(now.getTime() - 8 * 864e5) } });
+    await prisma.geoCache.create({ data: { block, key: "recent", status: "ok", expiresAt: new Date(now.getTime() - 2 * 864e5) } });
+    await cache.purgeGeoCache(now);
+    assert.equal(await prisma.geoCache.count({ where: { block, key: "old" } }), 0);
+    assert.equal(await prisma.geoCache.count({ where: { block, key: "recent" } }), 1);
+  });
+
   it("доступ: успешная проверка этого участка (в т.ч. квартиры) за 30 дней", async () => {
     const now = new Date();
     const mk = (uid: string, cad: string, outcome: string, daysAgo: number) =>
