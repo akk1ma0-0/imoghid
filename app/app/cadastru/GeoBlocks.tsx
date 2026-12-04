@@ -17,6 +17,7 @@ import type { RiscuriData } from "@/lib/geo/riscuri";
 import type { SolData } from "@/lib/geo/sol";
 import type { ZonareData } from "@/lib/geo/zonare";
 import { formatCadKey } from "@/lib/geo/format";
+import { buildingRows, lei, utilityRows } from "@/lib/geo/building-rows";
 
 // Гео-блоки под результатом RBI: открытые данные (geodata.gov.md, gislocal.md, soluri.gov.md).
 // Каждый блок раскрывается по клику и только тогда запрашивает данные у нашего сервера
@@ -57,7 +58,6 @@ async function loadBlock(block: GeoBlockId, cad: string): Promise<Loaded> {
   }
 }
 
-const lei = (v: number | null) => (v == null ? "—" : `${v.toLocaleString("ro-RO")} lei`);
 const txt = (v: string | null | undefined) => (v && v.trim() ? v : "—");
 
 function Rows({ rows }: { rows: [string, ReactNode][] }) {
@@ -73,14 +73,7 @@ function Rows({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
-function utilRows(u: Utilities): [string, ReactNode][] {
-  const out: [string, ReactNode][] = [];
-  if (u.energie) out.push(["Energie electrică", u.energie]);
-  if (u.apa) out.push(["Apeduct / apă", u.apa]);
-  if (u.canalizare) out.push(["Canalizare", u.canalizare]);
-  if (u.gaz) out.push(["Gaz", u.gaz]);
-  return out;
-}
+const utilRows = (u: Utilities): [string, ReactNode][] => utilityRows(u);
 
 function Sub({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -93,19 +86,7 @@ function Sub({ title, children }: { title: string; children: ReactNode }) {
 
 function BuildingView({ b }: { b: EvalBuilding }) {
   if (b.neevaluat) return <div style={{ fontSize: 13 }}>Construcția {formatCadKey(b.cad)}: bun imobil neevaluat.</div>;
-  const rows: [string, ReactNode][] = [];
-  if (b.destinatie) rows.push(["Destinația conform RBI", b.destinatie]);
-  if (b.tipUtilizare) rows.push(["Tipul de utilizare", b.tipUtilizare]);
-  if (b.suprafata) rows.push(["Suprafața, m.p.", b.suprafata]);
-  if (b.an) rows.push(["Anul construcției", b.an]);
-  if (b.etaje) rows.push(["Nr. etaje", b.etaje]);
-  if (b.materialPereti) rows.push(["Materialul pereților", b.materialPereti]);
-  if (b.stare) rows.push(["Starea", b.stare]);
-  rows.push(...utilRows(b.utilitati));
-  if (b.incalzire) rows.push(["Încălzire", b.incalzire]);
-  if (b.gradFinalizare) rows.push(["Gradul de finalizare", b.gradFinalizare]);
-  if (!b.isBlock || b.valoare != null) rows.push(["Valoarea estimată", lei(b.valoare)]);
-  return <Rows rows={rows} />;
+  return <Rows rows={buildingRows(b)} />;
 }
 
 function Apartments({ cad }: { cad: string }) {
@@ -219,7 +200,7 @@ function ConstructiiView({ list }: { list: ConstructieView[] }) {
               <div style={{ fontWeight: 600 }}>{formatCadKey(c.cad)}</div>
               {details && <div style={{ color: "var(--ink3)", fontSize: 12 }}>{details}</div>}
             </div>
-            <div style={{ whiteSpace: "nowrap" }}>{c.aria ?? "—"}</div>
+            <div style={{ whiteSpace: "nowrap" }}>{c.aria ? `${c.aria} la sol` : "—"}</div>
           </div>
         );
       })}
