@@ -1213,3 +1213,30 @@ model Notification {
   @@index([userId, createdAt])
   @@map("notifications")
 }
+
+// ── Гео-блоки «Verificare imobil» (открытые данные geodata.gov.md / gislocal.md / soluri.gov.md) ──
+// Кэш уже разобранных ответов (без сырого HTML). Ключ — блок + номер участка без точек (или служебный
+// ключ: "layers:gislocal", "geomcol:<слой>"). Ошибки не кэшируются; очистка — cron reset-usage.
+model GeoCache {
+  block      String
+  key        String
+  status     String // ok | no_data
+  payload    Json?
+  sourceDate String? // дата актуальности, указанная источником (если есть)
+  fetchedAt  DateTime @default(now())
+  expiresAt  DateTime
+
+  @@id([block, key])
+  @@index([expiresAt])
+  @@map("geo_cache")
+}
+
+// Общий для всех инстансов ограничитель частоты запросов к гео-порталам: следующий свободный слот
+// и бэкофф после сброса соединения (lib/geo/limiter.ts).
+model GeoHostState {
+  host         String    @id
+  nextSlotAt   DateTime  @default(now())
+  blockedUntil DateTime?
+
+  @@map("geo_host_state")
+}
