@@ -67,3 +67,15 @@ export function csConsentError(
   }
   return null;
 }
+
+// Разовый платёж CyberSource («O accesare», sobre-limit): одна галочка оплаты, без автосписания.
+// Проверяется только agreedToTerms и версия единой галочки (serviceConsentVersion).
+export function csOneTimeConsentError(body: Record<string, unknown>): { status: number; error: string } | null {
+  if (body.agreedToTerms !== true) {
+    return { status: 400, error: "Trebuie să bifați acordul pentru a continua plata." };
+  }
+  if (body.serviceConsentVersion !== SERVICE_CONSENT_VERSION) {
+    return { status: 409, error: "Textul acordului s-a actualizat. Reîncărcați pagina." };
+  }
+  return null;
+}

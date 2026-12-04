@@ -1,0 +1,198 @@
+// Разовые платежи CyberSource («O accesare»): без токена карты, без подписки; доступ — только после
+// подтверждённой оплаты. Сеть не используется (CyberSource не вызывается). Часть тестов — на БД
+// (DB_TESTS=1), остальные — чистые.
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+
+import { captureContextBody } from "@/lib/cybersource/checkout";
+import type { TxnFacts } from "@/lib/cybersource/cit-validation";
+import { isOneTimePurpose } from "@/lib/one-time-payments";
+import { csOneTimeConsentError } from "@/lib/service-consent";
+import { SERVICE_CONSENT_VERSION } from "@/lib/recurring-consent";
+
+describe("captureContextBody — storeCard", () => {
+  const base = { amount: "30.00", currency: "MDL", referenceCode: "ORD1" };
+  it("storeCard:false → в completeMandate нет tms (токен карты не создаётся)", () => {
+    const body = captureContextBody({ ...base, storeCard: false }, ["https://imoghid.md"]) as { completeMandate: Record<string, unknown> };
+    assert.equal("tms" in body.completeMandate, false);
+    assert.equal(JSON.stringify(body).includes("tokenCreate"), false);
+    assert.equal(body.completeMandate.type, "CAPTURE");
+    assert.equal(body.completeMandate.consumerAuthentication, "3DS");
+  });
+  it("по умолчанию и storeCard:true → токены customer + paymentInstrument (подписка, смена карты)", () => {
+    for (const a of [base, { ...base, storeCard: true }]) {
+      const body = captureContextBody(a, ["https://imoghid.md"]) as { completeMandate: { tms: { tokenCreate: boolean; tokenTypes: string[] } } };
+      assert.deepEqual(body.completeMandate.tms, { tokenCreate: true, tokenTypes: ["customer", "paymentInstrument"] });
+    }
+  });
+});
+
+describe("разовый платёж: согласие и тип", () => {
+  it("isOneTimePurpose: только SINGLE_ACCESS", () => {
+    assert.equal(isOneTimePurpose("SINGLE_ACCESS"), true);
+    for (const p of ["SUBSCRIPTION", "AGENCY_SEATS", "AGENCY_TOPUP", "CARD_VERIFICATION", undefined, 1]) assert.equal(isOneTimePurpose(p), false);
+  });
+  it("одна галочка: нужны agreedToTerms и актуальная версия; agreedToRecurring не требуется", () => {
+    assert.equal(csOneTimeConsentError({ agreedToTerms: true, serviceConsentVersion: SERVICE_CONSENT_VERSION }), null);
+    assert.equal(csOneTimeConsentError({ agreedToTerms: false, serviceConsentVersion: SERVICE_CONSENT_VERSION })?.status, 400);
+    assert.equal(csOneTimeConsentError({ serviceConsentVersion: SERVICE_CONSENT_VERSION })?.status, 400);
+    assert.equal(csOneTimeConsentError({ agreedToTerms: true, serviceConsentVersion: "old" })?.status, 409);
+    assert.equal(csOneTimeConsentError({ agreedToTerms: true })?.status, 409);
+  });
+});
+
+const enabled = process.env.DB_TESTS === "1";
+
+describe("SINGLE_ACCESS через CyberSource (БД)", { skip: !enabled && "DB_TESTS!=1" }, () => {
+  let prisma: typeof import("@/lib/prisma").prisma;
+  let recordCitSuccess: typeof import("@/lib/cybersource/cit").recordCitSuccess;
+  let completeCitPayment: typeof import("@/lib/cybersource/cit").completeCitPayment;
+  let fulfillPaidPayment: typeof import("@/lib/billing").fulfillPaidPayment;
+  const run = Date.now();
+  const email = `onetime-test-${run}@vbtest.local`;
+  let userId = "";
+  let n = 0;
+
+  const facts = (over: Partial<TxnFacts> = {}): TxnFacts => ({
+    id: `TXN_OT_${run}`,
+    isPayment: true,
+    referenceCode: null,
+    amount: "30.00",
+    currency: "MDL",
+    outcome: "approved",
+    customerId: null,
+    paymentInstrumentId: null,
+    networkTransactionId: `NTI_${run}`,
+    approvalCode: "654321",
+    rrn: "633014917854",
+    processorCode: "00",
+    cardLast4: "1111",
+    cardBrand: "VISA",
+    expMonth: 12,
+    expYear: 2030,
+    ...over,
+  });
+
+  async function newPayment(extra: Record<string, unknown> = {}) {
+    const p = await prisma.payment.create({
+      data: {
+        order: `${run}${++n}${Math.floor(Math.random() * 1e5)}`,
+        userId,
+        payerEmail: email,
+        payerName: "Onetime Test",
+        payerPhone: "+37369000000",
+        payerIp: "203.0.113.7",
+        description: "O accesare — acces unic (1 verificare + 1 dosar + 1 obiect)",
+        plan: "BASIC",
+        amount: "30.00",
+        currency: "MDL",
+        purpose: "SINGLE_ACCESS",
+        provider: "CYBERSOURCE",
+        initiator: "CUSTOMER",
+        ...extra,
+      },
+    });
+    await prisma.recurringConsent.create({ data: { userId, paymentId: p.id, textVersion: "ONE_TIME", serviceTextVersion: SERVICE_CONSENT_VERSION, amount: "30.00", currency: "MDL" } });
+    return p;
+  }
+  const grants = () => prisma.singleAccessGrant.count({ where: { userId } });
+
+  before(async () => {
+    ({ prisma } = await import("@/lib/prisma"));
+    ({ recordCitSuccess, completeCitPayment } = await import("@/lib/cybersource/cit"));
+    ({ fulfillPaidPayment } = await import("@/lib/billing"));
+    userId = (await prisma.user.create({ data: { email, name: "Onetime Test", passwordHash: "x" } })).id;
+  });
+
+  after(async () => {
+    const payments = await prisma.payment.findMany({ where: { userId }, select: { id: true } });
+    await prisma.singleAccessGrant.deleteMany({ where: { userId } });
+    await prisma.recurringConsent.deleteMany({ where: { userId } });
+    await prisma.paymentOperation.deleteMany({ where: { paymentId: { in: payments.map((p) => p.id) } } });
+    await prisma.payment.deleteMany({ where: { userId } });
+    await prisma.subscription.deleteMany({ where: { userId } });
+    await prisma.paymentMethod.deleteMany({ where: { userId } });
+    await prisma.user.deleteMany({ where: { id: userId } });
+    await prisma.$disconnect();
+  });
+
+  it("resolvePaymentIntent(SINGLE_ACCESS): 30 MDL, oneTime, без плана — справочно BASIC", async () => {
+    const { resolvePaymentIntent } = await import("@/lib/payment-intent");
+    const r = await resolvePaymentIntent(userId, { purpose: "SINGLE_ACCESS" });
+    assert.equal(r.ok, true);
+    if (r.ok) {
+      assert.equal(r.intent.purpose, "SINGLE_ACCESS");
+      assert.equal(r.intent.oneTime, true);
+      assert.equal(r.intent.amount, 30);
+      assert.equal(r.intent.plan, "BASIC");
+      assert.equal(r.intent.topup, undefined);
+    }
+  });
+
+  it("PENDING: платёж создан, оплаты нет → грантов нет", async () => {
+    const p = await newPayment();
+    assert.equal(p.status, "PENDING");
+    assert.equal(await grants(), 0);
+  });
+
+  it("оплата подтверждена: данные транзакции записаны, 3 гранта, ни подписки, ни токена; RRN и payer-поля на месте", async () => {
+    const p = await newPayment();
+    const now = new Date();
+    const rec = await recordCitSuccess(p.id, facts({ id: `TXN_OK_${run}`, customerId: "CUST_X", paymentInstrumentId: "PI_X" }), now);
+    assert.equal(rec.subscriptionId, null);
+    // даже если бы токен пришёл, подписка и карта не создаются
+    assert.equal(await prisma.subscription.count({ where: { userId } }), 0);
+    assert.equal(await prisma.paymentMethod.count({ where: { userId } }), 0);
+    const fresh = await prisma.payment.findUniqueOrThrow({ where: { id: p.id } });
+    await fulfillPaidPayment({ ...fresh, userId }, rec.periodStart, "[test]", { periodEnd: rec.periodEnd });
+    const paid = await prisma.payment.findUniqueOrThrow({ where: { id: p.id } });
+    assert.equal(paid.status, "PAID");
+    assert.equal(paid.rrn, "633014917854");
+    assert.equal(paid.approval, "654321");
+    assert.equal(paid.cardLast4, "1111");
+    assert.equal(paid.payerName, "Onetime Test");
+    assert.equal(paid.payerPhone, "+37369000000");
+    assert.equal(paid.payerIp, "203.0.113.7");
+    assert.match(paid.description ?? "", /^O accesare/);
+    assert.equal(await grants(), 3);
+    // план не активирован
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).planActivatedAt, null);
+
+    // Двойной complete: уже PAID → already_paid, без обращения к CyberSource и без новых грантов.
+    const again = await completeCitPayment({ paymentId: p.id, actorUserId: userId });
+    assert.deepEqual(again, { status: "already_paid" });
+    assert.deepEqual(await completeCitPayment({ paymentId: p.id, actorUserId: userId }), { status: "already_paid" });
+    assert.equal(await grants(), 3);
+  });
+
+  it("повторный recordCitSuccess того же платежа ничего не дублирует", async () => {
+    const before = await prisma.paymentMethod.count({ where: { userId } });
+    const p = await newPayment();
+    await recordCitSuccess(p.id, facts({ id: `TXN_R1_${run}` }), new Date());
+    await recordCitSuccess(p.id, facts({ id: `TXN_R1_${run}` }), new Date());
+    assert.equal(await prisma.paymentMethod.count({ where: { userId } }), before);
+    assert.equal(await prisma.subscription.count({ where: { userId } }), 0);
+  });
+
+  it("отказ банка (FAILED): complete → failed, грантов не прибавилось", async () => {
+    const before = await grants();
+    const p = await newPayment({ status: "FAILED", declineReason: "DECLINED" });
+    const r = await completeCitPayment({ paymentId: p.id, actorUserId: userId });
+    assert.equal(r.status, "failed");
+    assert.equal(await grants(), before);
+    assert.equal((await prisma.payment.findUniqueOrThrow({ where: { id: p.id } })).status, "FAILED");
+  });
+
+  it("UNKNOWN, который уже обрабатывает другой вызов (клейм) → processing, грантов нет", async () => {
+    const before = await grants();
+    const p = await newPayment({ status: "UNKNOWN", completionStartedAt: new Date() });
+    assert.deepEqual(await completeCitPayment({ paymentId: p.id, actorUserId: userId }), { status: "processing" });
+    assert.equal(await grants(), before);
+    assert.equal((await prisma.payment.findUniqueOrThrow({ where: { id: p.id } })).status, "UNKNOWN");
+  });
+
+  it("чужой платёж → not_found", async () => {
+    const p = await newPayment();
+    assert.deepEqual(await completeCitPayment({ paymentId: p.id, actorUserId: "someone-else" }), { status: "not_found" });
+  });
+});

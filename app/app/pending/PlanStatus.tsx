@@ -221,7 +221,8 @@ export function PlanStatus({
               1 verificare cadastrală + 1 examinare dosar + 1 obiect, suplimentar față de plan.
             </p>
           </div>
-          <form method="POST" action="/api/payments/vb-single-access-initiate" style={{ flex: "0 0 auto" }}>
+          <form method="POST" action="/api/payments/start" style={{ flex: "0 0 auto" }}>
+            <input type="hidden" name="purpose" value="SINGLE_ACCESS" />
             <input type="hidden" name="agreedToTerms" value={agreed ? "true" : "false"} />
             <ServiceConsentVersionField />
             <button type="submit" disabled={!agreed} className="btn" style={{ justifyContent: "center", height: 44 }}>

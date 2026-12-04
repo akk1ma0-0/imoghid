@@ -2,16 +2,19 @@ import type { PaymentPurpose, SubscriptionPlan } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { isPayablePlan, PLAN_PRICING } from "@/lib/payments";
-import { AGENCY_MIN_SEATS, AGENCY_SEAT_FEE_MDL } from "@/lib/plan-limits";
+import { AGENCY_MIN_SEATS, AGENCY_SEAT_FEE_MDL, SINGLE_ACCESS_FEE_MDL } from "@/lib/plan-limits";
+import { paymentDescription } from "@/lib/payment-description";
 import { personalPlanPurchaseBlock } from "@/lib/agency";
 import { checkAgencyTopup } from "@/lib/agency-subscription-service";
 
 // Что покупает пользователь и за сколько — только сервер решает сумму. Правила те же, что в
-// vb-initiate / vb-agency-initiate (сами VB-роуты не меняются). Для CyberSource на этом шаге —
-// только платежи с автопродлением: подписка Basic/Pro, НОВОЕ агентство и докупка мест к агентской
-// подписке CyberSource (AGENCY_TOPUP). Докупка к агентству VictoriaBank идёт через VictoriaBank.
+// vb-initiate / vb-agency-initiate (сами VB-роуты не меняются). Для CyberSource: платежи с
+// автопродлением (подписка Basic/Pro, НОВОЕ агентство, докупка мест AGENCY_TOPUP) и разовые
+// платежи без сохранения карты (SINGLE_ACCESS).
 export type PaymentIntent = {
-  purpose: Extract<PaymentPurpose, "SUBSCRIPTION" | "AGENCY_SEATS" | "AGENCY_TOPUP">;
+  purpose: Extract<PaymentPurpose, "SUBSCRIPTION" | "AGENCY_SEATS" | "AGENCY_TOPUP" | "SINGLE_ACCESS">;
+  // Разовый платёж («O accesare»): одна галочка, без автосписания, карта не сохраняется.
+  oneTime?: true;
   plan: SubscriptionPlan;
   seats: number | null;
   ownerTakesSeat: boolean;
@@ -77,6 +80,23 @@ export async function resolvePaymentIntent(
         amount: Number(t.amountNow),
         description: `HUB/Agenție — ${t.seatsToAdd} ${t.seatsToAdd === 1 ? "loc nou" : "locuri noi"} (ImoGhid)`,
         topup: { subscriptionId: t.subscriptionId, newSeats: t.newSeats, monthlyAmount: t.monthlyAmount, paidUntil: t.paidUntil },
+      },
+    };
+  }
+  if (input.purpose === "SINGLE_ACCESS") {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { plan: true } });
+    if (!user) return { ok: false, status: 404, message: "Utilizator negăsit." };
+    const plan = user.plan ?? "BASIC"; // Payment.plan non-null; для «O accesare» — справочно
+    return {
+      ok: true,
+      intent: {
+        purpose: "SINGLE_ACCESS",
+        oneTime: true,
+        plan,
+        seats: null,
+        ownerTakesSeat: false,
+        amount: SINGLE_ACCESS_FEE_MDL,
+        description: paymentDescription({ plan, purpose: "SINGLE_ACCESS" }),
       },
     };
   }

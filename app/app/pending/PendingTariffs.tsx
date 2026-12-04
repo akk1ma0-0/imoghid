@@ -540,7 +540,8 @@ export function PendingTariffs({
           </div>
           <div style={{ flex: "0 0 auto", minWidth: 200 }}>
             {isAuthenticated ? (
-              <form method="POST" action="/api/payments/vb-single-access-initiate">
+              <form method="POST" action="/api/payments/start">
+                <input type="hidden" name="purpose" value="SINGLE_ACCESS" />
                 <input type="hidden" name="agreedToTerms" value={agreed ? "true" : "false"} />
                 <ServiceConsentVersionField />
                 <button

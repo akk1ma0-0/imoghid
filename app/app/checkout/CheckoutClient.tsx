@@ -10,7 +10,7 @@ import { ServiceConsentLabel } from "@/components/ServiceConsentLabel";
 // сервер. Библиотека грузится по URL и SRI-хешу из capture context. С completeMandate
 // (autoProcessing по умолчанию) mount() возвращает JWT результата; сервер его не принимает на
 // веру — перечитывает транзакцию у CyberSource (/api/payments/cs/complete).
-type Intent = { purpose: "SUBSCRIPTION" | "AGENCY_SEATS" | "AGENCY_TOPUP"; plan: string; seats: number | null; takeOwnerSeat: boolean };
+type Intent = { purpose: "SUBSCRIPTION" | "AGENCY_SEATS" | "AGENCY_TOPUP" | "SINGLE_ACCESS"; plan: string; seats: number | null; takeOwnerSeat: boolean };
 
 type UcCheckout = { mount(target: string): Promise<string>; destroy?(): void };
 type UcClient = { createCheckout(opts: { autoProcessing: boolean }): Promise<UcCheckout>; destroy?(): void };
@@ -49,6 +49,8 @@ export function CheckoutClient(props: {
 }) {
   const backHref = props.backHref ?? "/app/pending";
   const [terms, setTerms] = useState(false);
+  // Разовый платёж («O accesare»): одна галочка, без автосписания и без сохранения карты.
+  const oneTime = props.intent.purpose === "SINGLE_ACCESS";
   const [recurring, setRecurring] = useState(false);
   const [phase, setPhase] = useState<"consent" | "loading" | "card" | "verifying" | "error">("consent");
   const [message, setMessage] = useState<string | null>(null);
@@ -94,7 +96,7 @@ export function CheckoutClient(props: {
   }
 
   async function start() {
-    if (!terms || !recurring) return;
+    if (!terms || (!oneTime && !recurring)) return;
     setPhase("loading");
     setMessage(null);
     try {
@@ -105,8 +107,7 @@ export function CheckoutClient(props: {
           ...props.intent,
           expectedAmount: props.amount,
           agreedToTerms: true,
-          agreedToRecurring: true,
-          consentVersion: props.consentVersion,
+          ...(oneTime ? {} : { agreedToRecurring: true, consentVersion: props.consentVersion }),
           serviceConsentVersion: SERVICE_CONSENT_VERSION,
         }),
       });
@@ -140,7 +141,7 @@ export function CheckoutClient(props: {
   return (
     <div>
       <p style={{ fontSize: 14, color: "var(--ink3)", marginBottom: 18 }}>
-        {props.description} — <b style={{ color: "var(--ink)" }}>{props.priceLine ?? `${props.amount} ${props.currency} / lună`}</b>
+        {props.description} — <b style={{ color: "var(--ink)" }}>{props.priceLine ?? (oneTime ? `${props.amount} ${props.currency}, plată unică` : `${props.amount} ${props.currency} / lună`)}</b>
       </p>
 
       <div className="card">
@@ -149,13 +150,17 @@ export function CheckoutClient(props: {
             <input type="checkbox" checked={terms} disabled={phase !== "consent"} onChange={(e) => setTerms(e.target.checked)} style={{ marginTop: 2 }} />
             <ServiceConsentLabel />
           </label>
-          <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 13, marginBottom: 16, cursor: "pointer" }}>
-            <input type="checkbox" checked={recurring} disabled={phase !== "consent"} onChange={(e) => setRecurring(e.target.checked)} style={{ marginTop: 2 }} />
-            <span>{props.consentText ?? recurringConsentText(props.amount, props.currency)}</span>
-          </label>
+          {oneTime ? (
+            <div style={{ marginBottom: 4 }} />
+          ) : (
+            <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 13, marginBottom: 16, cursor: "pointer" }}>
+              <input type="checkbox" checked={recurring} disabled={phase !== "consent"} onChange={(e) => setRecurring(e.target.checked)} style={{ marginTop: 2 }} />
+              <span>{props.consentText ?? recurringConsentText(props.amount, props.currency)}</span>
+            </label>
+          )}
 
           {phase === "consent" && (
-            <button className="btn solid" style={{ width: "100%", justifyContent: "center" }} disabled={!terms || !recurring} onClick={start}>
+            <button className="btn solid" style={{ width: "100%", justifyContent: "center" }} disabled={!terms || (!oneTime && !recurring)} onClick={start}>
               Continuă spre plată →
             </button>
           )}

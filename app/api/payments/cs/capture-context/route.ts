@@ -8,8 +8,9 @@ import { payerSnapshot } from "@/lib/payer-snapshot";
 import { paymentDescription } from "@/lib/payment-description";
 import { isCyberSourceEnabledFor } from "@/lib/payment-provider";
 import { resolvePaymentIntent } from "@/lib/payment-intent";
-import { AGENCY_TOPUP_CONSENT_VERSION, RECURRING_CONSENT_VERSION, SERVICE_CONSENT_VERSION } from "@/lib/recurring-consent";
-import { csConsentError } from "@/lib/service-consent";
+import { isOneTimePurpose } from "@/lib/one-time-payments";
+import { AGENCY_TOPUP_CONSENT_VERSION, ONE_TIME_CONSENT_VERSION, RECURRING_CONSENT_VERSION, SERVICE_CONSENT_VERSION } from "@/lib/recurring-consent";
+import { csConsentError, csOneTimeConsentError } from "@/lib/service-consent";
 import { hasOwnAgencyCsSubscription } from "@/lib/agency-subscription-service";
 import { createCaptureContext } from "@/lib/cybersource/checkout";
 import { checkPersonalCheckout, hasOwnCsSubscription } from "@/lib/plan-change-service";
@@ -27,15 +28,20 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ error: "Utilizator negăsit." }, { status: 404 });
   // Владелец подписки CyberSource (личной или агентской) может сменить план / докупить места и вне
   // бета-списка (иначе кнопка вела бы в тупик).
-  if (!isCyberSourceEnabledFor(user) && !(await hasOwnCsSubscription(sess.userId)) && !(await hasOwnAgencyCsSubscription(sess.userId))) {
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return NextResponse.json({ error: "Cerere invalidă." }, { status: 400 });
+  // Разовые платежи (O accesare, sobre-limit): без подписок и сохранения карты — открыты тем же
+  // переключателем, что и первая оплата подписки.
+  const oneTime = isOneTimePurpose(body.purpose);
+  if (oneTime) {
+    if (!isCyberSourceEnabledFor(user)) return NextResponse.json({ error: "Plata cu cardul nu este disponibilă." }, { status: 403 });
+  } else if (!isCyberSourceEnabledFor(user) && !(await hasOwnCsSubscription(sess.userId)) && !(await hasOwnAgencyCsSubscription(sess.userId))) {
     return NextResponse.json({ error: "Plata cu cardul salvat nu este disponibilă." }, { status: 403 });
   }
 
-  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!body) return NextResponse.json({ error: "Cerere invalidă." }, { status: 400 });
-  // Обе галочки + версии текстов (единая галочка оплаты — serviceConsentVersion): без них платёж не создаётся.
-  const expectedVersion = body.purpose === "AGENCY_TOPUP" ? AGENCY_TOPUP_CONSENT_VERSION : RECURRING_CONSENT_VERSION;
-  const consentErr = csConsentError(body, expectedVersion);
+  // Подписки: обе галочки + версии текстов. Разовые: только единая галочка оплаты (serviceConsentVersion).
+  const expectedVersion = oneTime ? ONE_TIME_CONSENT_VERSION : body.purpose === "AGENCY_TOPUP" ? AGENCY_TOPUP_CONSENT_VERSION : RECURRING_CONSENT_VERSION;
+  const consentErr = oneTime ? csOneTimeConsentError(body) : csConsentError(body, expectedVersion);
   if (consentErr) return NextResponse.json({ error: consentErr.error }, { status: consentErr.status });
 
   const resolved = await resolvePaymentIntent(sess.userId, body);
@@ -104,7 +110,8 @@ export async function POST(request: Request) {
     },
   });
 
-  const cc = await createCaptureContext({ amount, currency, referenceCode: payment.order });
+  // Разовый платёж — без токенов TMS: карта не сохраняется, MIT/подписки нет.
+  const cc = await createCaptureContext({ amount, currency, referenceCode: payment.order, storeCard: !intent.oneTime });
   if (!cc.ok) {
     await prisma.payment.update({
       where: { id: payment.id },

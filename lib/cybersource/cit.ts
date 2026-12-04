@@ -16,6 +16,7 @@ import type { Payment, Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { fulfillPaidPayment, isAttributed } from "@/lib/billing";
+import { isOneTimePurpose } from "@/lib/one-time-payments";
 import { agencyReceiptInfo, sendReceiptEmail } from "@/lib/email";
 import { effectiveSeats, seatsAmount } from "@/lib/agency-subscription-rules";
 import { getTransactionDetails } from "@/lib/cybersource/checkout";
@@ -182,6 +183,12 @@ export async function recordCitSuccess(
 
     if (payment.purpose === "AGENCY_TOPUP") return applyAgencyTopup(tx, payment, facts, now);
 
+    // Разовый платёж («O accesare»): ни токена, ни подписки, ни периода. Только данные транзакции
+    // (записаны выше); PAID и гранты — в fulfillPaidPayment после этой транзакции.
+    if (isOneTimePurpose(payment.purpose)) {
+      return { subscriptionId: null, periodStart: now, periodEnd: now, replacedSubscription: false, retirePaymentMethodId: null };
+    }
+
     // Старая подписка (Basic → Pro): её токен удалим после транзакции, если он не нужен новой.
     const old = payment.replacesSubscriptionId
       ? await tx.subscription.findUnique({ where: { id: payment.replacesSubscriptionId }, select: { id: true, userId: true, paymentMethodId: true } })
@@ -336,7 +343,7 @@ export async function completeCitPayment(args: {
     // Записи CyberSource (токен, подписка, согласие; при Basic → Pro — закрытие старой подписки)
     // одной транзакцией БД. Повтор после сбоя продолжит с того же места.
     const rec = await recordCitSuccess(payment.id, facts, now);
-    if (!facts.customerId || !facts.paymentInstrumentId) {
+    if (!isOneTimePurpose(payment.purpose) && (!facts.customerId || !facts.paymentInstrumentId)) {
       // Оплата прошла, но токен не создан — автопродление невозможно; план выдаём за оплаченный период.
       console.warn(JSON.stringify({ evt: "cs_cit_complete", paymentId: payment.id, csTransactionId: facts.id, warn: "NO_TMS_TOKEN" }));
     }

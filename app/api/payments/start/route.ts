@@ -7,9 +7,10 @@ import { hasOwnCsSubscription } from "@/lib/plan-change-service";
 import { hasOwnAgencyCsSubscription } from "@/lib/agency-subscription-service";
 import { POST as vbInitiate } from "@/app/api/payments/vb-initiate/route";
 import { POST as vbAgencyInitiate } from "@/app/api/payments/vb-agency-initiate/route";
+import { POST as vbSingleAccessInitiate } from "@/app/api/payments/vb-single-access-initiate/route";
 
-// POST /api/payments/start — единая точка входа кнопок оплаты подписки и мест агентства.
-//   purpose=SUBSCRIPTION (plan) | AGENCY_SEATS (seats, takeOwnerSeat) + agreedToTerms.
+// POST /api/payments/start — единая точка входа кнопок оплаты подписки, мест агентства и «O accesare».
+//   purpose=SUBSCRIPTION (plan) | AGENCY_SEATS (seats, takeOwnerSeat) | SINGLE_ACCESS + agreedToTerms.
 // CyberSource (PAYMENT_PROVIDER=cybersource; при CS_BETA_ONLY=true — только ADMIN и CS_BETA_EMAILS) →
 // 303 на /app/checkout. Иначе — прежний поток VictoriaBank: форма передаётся как есть в
 // существующие обработчики vb-initiate / vb-agency-initiate (их код не меняется).
@@ -23,7 +24,7 @@ export async function POST(request: Request) {
   const form = await request.formData().catch(() => null);
   if (!form) return NextResponse.json({ error: "Cerere invalidă." }, { status: 400 });
   const purpose = String(form.get("purpose") ?? "");
-  if (purpose !== "SUBSCRIPTION" && purpose !== "AGENCY_SEATS") {
+  if (purpose !== "SUBSCRIPTION" && purpose !== "AGENCY_SEATS" && purpose !== "SINGLE_ACCESS") {
     return NextResponse.json({ error: "Tip de plată invalid." }, { status: 400 });
   }
 
@@ -45,6 +46,11 @@ export async function POST(request: Request) {
     }
   }
 
+  // «O accesare»: разовый платёж. CS включён → страница оплаты без сохранения карты; иначе — прежний VB.
+  if (purpose === "SINGLE_ACCESS") {
+    cyberSource = isCyberSourceEnabledFor(user);
+  }
+
   if (cyberSource) {
     const q = new URLSearchParams({ purpose: checkoutPurpose });
     for (const k of ["plan", "seats", "takeOwnerSeat"]) {
@@ -60,5 +66,6 @@ export async function POST(request: Request) {
   headers.delete("content-length");
   form.delete("purpose");
   const forwarded = new Request(request.url, { method: "POST", headers, body: form });
+  if (purpose === "SINGLE_ACCESS") return vbSingleAccessInitiate(forwarded);
   return purpose === "SUBSCRIPTION" ? vbInitiate(forwarded) : vbAgencyInitiate(forwarded);
 }
