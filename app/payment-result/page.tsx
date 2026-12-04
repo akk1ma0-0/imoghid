@@ -2,6 +2,8 @@ import { auth } from "@/auth";
 import { Providers } from "@/components/Providers";
 import { MerchantFooter } from "@/components/MerchantFooter";
 import { PostPaymentEntry } from "@/components/PostPaymentEntry";
+import { prisma } from "@/lib/prisma";
+import { paymentResultText } from "@/lib/payment-result-text";
 
 // BACKREF — страница, куда браузер возвращается после оплаты. Активацию плана НЕ делаем
 // (это server-to-server callback /api/payments/vb-callback, как требует банк). Но при КАЖДОЙ
@@ -20,7 +22,20 @@ export default async function PaymentResultPage({
   const sp = await searchParams;
   const order = typeof sp.ORDER === "string" ? sp.ORDER : undefined;
 
+  // CyberSource возвращает на страницу с ?pid=<Payment.id>, VictoriaBank — с ?ORDER=. Тип платежа
+  // берём только у своего платежа (по пользователю сессии); нет совпадения → нейтральный текст.
+  const pid = typeof sp.pid === "string" ? sp.pid : undefined;
+
   const session = await auth();
+  let purpose: string | null = null;
+  const uid = session?.user?.id;
+  if (uid && (pid || order)) {
+    const p = await prisma.payment
+      .findFirst({ where: { userId: uid, ...(pid ? { id: pid } : { order }) }, select: { purpose: true } })
+      .catch(() => null);
+    purpose = p?.purpose ?? null;
+  }
+  const text = paymentResultText(purpose);
   const alreadyActive = !!(
     session?.user?.plan ||
     session?.user?.hasSingleAccess ||
@@ -42,14 +57,9 @@ export default async function PaymentResultPage({
     >
       <div style={{ maxWidth: 440 }}>
         <div style={{ fontSize: 44, marginBottom: 14 }}>🧾</div>
-        <h1 style={{ fontSize: 22, fontWeight: 700, marginBottom: 12 }}>Comanda a fost primită</h1>
-        <p style={{ fontSize: 14.5, color: "#4b5563", lineHeight: 1.65, marginBottom: 10 }}>
-          Vă mulțumim! Am primit comanda dvs.{order ? ` (nr. ${order})` : ""}. Confirmarea plății se
-          procesează automat — abonamentul se activează imediat ce banca confirmă tranzacția.
-        </p>
-        <p style={{ fontSize: 13, color: "#6b7280", lineHeight: 1.6, marginBottom: 24 }}>
-          Dacă planul nu apare imediat, reîmprospătați pagina contului peste câteva momente.
-        </p>
+        <h1 style={{ fontSize: 22, fontWeight: 700, marginBottom: 12 }}>{text.title}</h1>
+        <p style={{ fontSize: 14.5, color: "#4b5563", lineHeight: 1.65, marginBottom: 10 }}>{text.lead(order)}</p>
+        <p style={{ fontSize: 13, color: "#6b7280", lineHeight: 1.6, marginBottom: 24 }}>{text.hint}</p>
         <Providers>
           <PostPaymentEntry initialActive={alreadyActive} />
         </Providers>

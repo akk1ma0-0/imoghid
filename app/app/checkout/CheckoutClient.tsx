@@ -76,7 +76,7 @@ export function CheckoutClient(props: {
       }).catch(() => null);
       const data = (await r?.json().catch(() => null)) as { status?: string } | null;
       if (data?.status === "paid" || data?.status === "already_paid") {
-        window.location.assign("/payment-result");
+        window.location.assign(`/payment-result?pid=${encodeURIComponent(paymentId)}`);
         return;
       }
       if (data?.status === "declined") {
