@@ -10,6 +10,9 @@ import { chargeSubscriptionNow } from "@/lib/cybersource/billing-cycle";
 // (MIT). Только PAST_DUE и активная карта; ключ попытки в БД + кулдаун 60 с — без двойного списания.
 const COOLDOWN_MS = 60_000;
 
+// Одна подписка, до двух операций CyberSource по 15 с; Vercel Hobby без Fluid compute — максимум 60 с.
+export const maxDuration = 60;
+
 const PAID = { http: 200, status: "paid", message: "Plata a reușit. Abonamentul agenției este din nou activ." };
 const PENDING = { http: 202, status: "processing", message: "Plata se verifică. Reveniți peste câteva minute." };
 const DECLINED = { http: 402, status: "declined", message: "Plata a fost refuzată de bancă. Verificați cardul sau folosiți alt card." };

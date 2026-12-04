@@ -53,6 +53,11 @@ export const IN_FLIGHT_MS = 15 * 60 * 1000; // PENDING-попытка молож
 // разрешаем следующую попытку. С запасом на задержку индекса поиска: ложное «не найдено» привело
 // бы к повторному списанию за тот же период.
 export const NOT_FOUND_GIVE_UP_MS = 6 * 60 * 60 * 1000;
+// Бюджет времени одного запуска runBillingCycle: новая подписка не начинается, если он исчерпан
+// (начатая — дорабатывает). Под maxDuration = 60 с на Vercel Hobby без Fluid compute: ~45 с на
+// подписки + запас ~15 с на подписку, уже бывшую в работе (до двух операций CS по 15 с).
+// На Vercel Pro с Fluid compute (maxDuration до 300 с) можно поднять до ~240 000.
+export const BILLING_BUDGET_MS = 45_000;
 const UPGRADE_WINDOW_MS = 60 * 60 * 1000; // клиент оплачивает переход Basic → Pro — старую подписку не списываем
 
 type Sub = Subscription & {
@@ -69,6 +74,10 @@ const SUB_INCLUDE = {
 
 export type BillingResult = { subscriptionId: string; action: string; result: string };
 
+// Итог запуска: результаты обработанных подписок, остановка по бюджету времени и число
+// подписок из выбранной пачки, до которых не дошли (их подхватит следующий запуск).
+export type BillingRun = { results: BillingResult[]; stoppedByTime: boolean; remaining: number };
+
 function log(line: Record<string, unknown>, level: "info" | "warn" | "error" = "info") {
   const s = JSON.stringify({ evt: "cs_billing", ...line });
   if (level === "error") console.error(s);
@@ -78,7 +87,23 @@ function log(line: Record<string, unknown>, level: "info" | "warn" | "error" = "
 
 const cents = (v: string | number) => Math.round(Number(v) * 100);
 
-export async function runBillingCycle(opts: { now?: Date; subscriptionId?: string; limit?: number } = {}): Promise<BillingResult[]> {
+export type BillingCycleOpts = {
+  now?: Date;
+  subscriptionId?: string;
+  limit?: number;
+  // Бюджет времени (мс) и источник часов — для тестов; по умолчанию BILLING_BUDGET_MS и Date.now.
+  budgetMs?: number;
+  clock?: () => number;
+};
+
+export async function runBillingCycle(opts: BillingCycleOpts = {}): Promise<BillingResult[]> {
+  return (await runBillingCycleDetailed(opts)).results;
+}
+
+export async function runBillingCycleDetailed(opts: BillingCycleOpts = {}): Promise<BillingRun> {
+  const clock = opts.clock ?? Date.now;
+  const startedAt = clock();
+  const budget = opts.budgetMs ?? BILLING_BUDGET_MS;
   const now = opts.now ?? new Date();
   const subs = (await prisma.subscription.findMany({
     where: opts.subscriptionId
@@ -97,7 +122,15 @@ export async function runBillingCycle(opts: { now?: Date; subscriptionId?: strin
   })) as Sub[];
 
   const results: BillingResult[] = [];
-  for (const sub of subs) {
+  let stoppedByTime = false;
+  for (let i = 0; i < subs.length; i++) {
+    // Перед каждой следующей подпиской (первая всегда обрабатывается): бюджет вышел → стоп.
+    // Уже начатую подписку не прерываем — проверка только на границе между подписками.
+    if (i > 0 && clock() - startedAt >= budget) {
+      stoppedByTime = true;
+      break;
+    }
+    const sub = subs[i];
     const action = decideSubscriptionAction(sub, now);
     try {
       const result = await processSubscription(sub, action, now);
@@ -108,7 +141,9 @@ export async function runBillingCycle(opts: { now?: Date; subscriptionId?: strin
       log({ subscriptionId: sub.id, action, result: "error", message: e instanceof Error ? e.message : String(e) }, "error");
     }
   }
-  return results;
+  const remaining = subs.length - results.length;
+  if (stoppedByTime) log({ stoppedByTime: true, processed: results.length, remaining }, "warn");
+  return { results, stoppedByTime, remaining };
 }
 
 async function processSubscription(sub: Sub, action: string, now: Date): Promise<string> {

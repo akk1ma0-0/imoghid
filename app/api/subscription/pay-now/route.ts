@@ -11,6 +11,9 @@ import { chargeSubscriptionNow } from "@/lib/cybersource/billing-cycle";
 // attemptNo) в БД + кулдаун 60 с — двойной клик/параллельный запрос не спишет дважды.
 const COOLDOWN_MS = 60_000;
 
+// Одна подписка, до двух операций CyberSource по 15 с; Vercel Hobby без Fluid compute — максимум 60 с.
+export const maxDuration = 60;
+
 const RESULT: Record<string, { http: number; status: string; message: string }> = {
   charged: { http: 200, status: "paid", message: "Plata a reușit. Abonamentul este din nou activ." },
   charged_plan_changed: { http: 200, status: "paid", message: "Plata a reușit. Abonamentul este din nou activ." },

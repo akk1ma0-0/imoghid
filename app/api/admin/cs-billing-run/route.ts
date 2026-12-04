@@ -4,13 +4,15 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { recordAdminAction } from "@/lib/audit";
 import { csConfig, CsConfigError } from "@/lib/cybersource/client";
-import { runBillingCycle } from "@/lib/cybersource/billing-cycle";
+import { runBillingCycleDetailed } from "@/lib/cybersource/billing-cycle";
 
 // POST /api/admin/cs-billing-run { subscriptionId?, forceNow? } — принудительный запуск цикла
 // автосписаний. Только ADMIN и только тестовая среда CyberSource (CS_ENV=test); флаг
 // CS_BILLING_ENABLED здесь не нужен. forceNow (с subscriptionId) ставит nextChargeAt = сейчас —
 // списание за следующий период выполнится в этом же запуске (сценарии приёмки банка).
 export const dynamic = "force-dynamic";
+// Vercel Hobby без Fluid compute: максимум 60 с (бюджет биллинга внутри — BILLING_BUDGET_MS, 45 с).
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   const guard = await requireAdmin();
@@ -34,6 +36,6 @@ export async function POST(request: Request) {
     });
     if (upd.count === 0) return NextResponse.json({ error: "Abonament activ CyberSource negăsit." }, { status: 404 });
   }
-  const results = await runBillingCycle({ subscriptionId });
-  return NextResponse.json({ ok: true, results });
+  const { results, stoppedByTime, remaining } = await runBillingCycleDetailed({ subscriptionId });
+  return NextResponse.json({ ok: true, stoppedByTime, remaining, results });
 }
