@@ -608,7 +608,8 @@ export default function CadastruPage() {
                     />
                     <ServiceConsentLabel />
                   </label>
-                  <form method="POST" action="/api/payments/vb-overage-initiate">
+                  <form method="POST" action="/api/payments/start">
+                    <input type="hidden" name="purpose" value="OVERAGE" />
                     <input type="hidden" name="feature" value={overage.feature} />
                     <input type="hidden" name="agreedToTerms" value={overageConsent ? "true" : "false"} />
                     <ServiceConsentVersionField />

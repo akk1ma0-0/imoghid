@@ -41,6 +41,7 @@ export default async function CheckoutPage({
     plan: one(sp.plan),
     seats: one(sp.seats),
     takeOwnerSeat: one(sp.takeOwnerSeat),
+    feature: one(sp.feature),
   };
   const intentRes = await resolvePaymentIntent(session.user.id, input);
   // Личный план при подписке CyberSource: Basic → Pro — замена подписки; остальное — отказ сразу,
@@ -94,6 +95,7 @@ export default async function CheckoutPage({
             plan: resolved.intent.plan,
             seats: resolved.intent.seats,
             takeOwnerSeat: resolved.intent.ownerTakesSeat,
+            feature: resolved.intent.overageFeature,
           }}
           description={resolved.intent.description}
           amount={resolved.intent.amount.toFixed(2)}

@@ -6,7 +6,7 @@ import { after, before, describe, it } from "node:test";
 
 import { captureContextBody } from "@/lib/cybersource/checkout";
 import type { TxnFacts } from "@/lib/cybersource/cit-validation";
-import { isOneTimePurpose } from "@/lib/one-time-payments";
+import { isOneTimePurpose, isOverageFeature } from "@/lib/one-time-payments";
 import { csOneTimeConsentError } from "@/lib/service-consent";
 import { SERVICE_CONSENT_VERSION } from "@/lib/recurring-consent";
 
@@ -30,7 +30,13 @@ describe("captureContextBody — storeCard", () => {
 describe("разовый платёж: согласие и тип", () => {
   it("isOneTimePurpose: только SINGLE_ACCESS", () => {
     assert.equal(isOneTimePurpose("SINGLE_ACCESS"), true);
+    assert.equal(isOneTimePurpose("OVERAGE"), true);
     for (const p of ["SUBSCRIPTION", "AGENCY_SEATS", "AGENCY_TOPUP", "CARD_VERIFICATION", undefined, 1]) assert.equal(isOneTimePurpose(p), false);
+  });
+  it("isOverageFeature: только DOSAR_ANALYSIS и CADASTRU_CHECK", () => {
+    assert.equal(isOverageFeature("DOSAR_ANALYSIS"), true);
+    assert.equal(isOverageFeature("CADASTRU_CHECK"), true);
+    for (const f of ["CREATOR_HUB", "OBIECTE_CREATE", "", undefined]) assert.equal(isOverageFeature(f), false);
   });
   it("одна галочка: нужны agreedToTerms и актуальная версия; agreedToRecurring не требуется", () => {
     assert.equal(csOneTimeConsentError({ agreedToTerms: true, serviceConsentVersion: SERVICE_CONSENT_VERSION }), null);
@@ -129,6 +135,26 @@ describe("SINGLE_ACCESS через CyberSource (БД)", { skip: !enabled && "DB_
     }
   });
 
+  it("resolvePaymentIntent(OVERAGE): сумма от плана и функции, oneTime; без плана / без доплаты / чужая функция → отказ", async () => {
+    const { resolvePaymentIntent } = await import("@/lib/payment-intent");
+    const noPlan = await resolvePaymentIntent(userId, { purpose: "OVERAGE", feature: "DOSAR_ANALYSIS" });
+    assert.equal(noPlan.ok, false);
+    await prisma.user.update({ where: { id: userId }, data: { plan: "BASIC" } });
+    const r = await resolvePaymentIntent(userId, { purpose: "OVERAGE", feature: "DOSAR_ANALYSIS" });
+    assert.equal(r.ok, true);
+    if (r.ok) {
+      assert.equal(r.intent.purpose, "OVERAGE");
+      assert.equal(r.intent.oneTime, true);
+      assert.equal(r.intent.amount, 15);
+      assert.equal(r.intent.overageFeature, "DOSAR_ANALYSIS");
+      assert.match(r.intent.description, /^Supra-limit/);
+    }
+    assert.equal((await resolvePaymentIntent(userId, { purpose: "OVERAGE", feature: "CREATOR_HUB" })).ok, false);
+    await prisma.user.update({ where: { id: userId }, data: { plan: "PRO" } });
+    assert.equal((await resolvePaymentIntent(userId, { purpose: "OVERAGE", feature: "CADASTRU_CHECK" })).ok, false); // Pro cadastru безлимит
+    await prisma.user.update({ where: { id: userId }, data: { plan: null } });
+  });
+
   it("PENDING: платёж создан, оплаты нет → грантов нет", async () => {
     const p = await newPayment();
     assert.equal(p.status, "PENDING");
@@ -194,5 +220,90 @@ describe("SINGLE_ACCESS через CyberSource (БД)", { skip: !enabled && "DB_
   it("чужой платёж → not_found", async () => {
     const p = await newPayment();
     assert.deepEqual(await completeCitPayment({ paymentId: p.id, actorUserId: "someone-else" }), { status: "not_found" });
+  });
+});
+
+describe("OVERAGE через CyberSource (БД)", { skip: !enabled && "DB_TESTS!=1" }, () => {
+  let prisma: typeof import("@/lib/prisma").prisma;
+  let recordCitSuccess: typeof import("@/lib/cybersource/cit").recordCitSuccess;
+  let completeCitPayment: typeof import("@/lib/cybersource/cit").completeCitPayment;
+  let fulfillPaidPayment: typeof import("@/lib/billing").fulfillPaidPayment;
+  const run = Date.now();
+  const email = `overage-test-${run}@vbtest.local`;
+  let userId = "";
+  let n = 0;
+  const facts = (): TxnFacts => ({
+    id: `TXN_OV_${run}`, isPayment: true, referenceCode: null, amount: "15.00", currency: "MDL", outcome: "approved",
+    customerId: null, paymentInstrumentId: null, networkTransactionId: `NTI_OV_${run}`, approvalCode: "111222",
+    rrn: "633014917999", processorCode: "00", cardLast4: "4444", cardBrand: "MASTERCARD", expMonth: null, expYear: null,
+  });
+  async function newPayment(extra: Record<string, unknown> = {}) {
+    const p = await prisma.payment.create({
+      data: {
+        order: `${run}${++n}${Math.floor(Math.random() * 1e5)}`, userId, payerEmail: email, payerName: "Overage Test", payerPhone: "+37369111111",
+        payerIp: "203.0.113.8", description: "Supra-limit — examinarea dosarului (Plan Basic)", plan: "BASIC", amount: "15.00", currency: "MDL",
+        purpose: "OVERAGE", overageFeature: "DOSAR_ANALYSIS", provider: "CYBERSOURCE", initiator: "CUSTOMER", ...extra,
+      },
+    });
+    await prisma.recurringConsent.create({ data: { userId, paymentId: p.id, textVersion: "ONE_TIME", serviceTextVersion: SERVICE_CONSENT_VERSION, amount: "15.00", currency: "MDL" } });
+    return p;
+  }
+  // «Грант» sobre-limit = оплаченный и не потраченный Payment (lib/usage.ts).
+  const openGrants = () => prisma.payment.count({ where: { userId, purpose: "OVERAGE", status: "PAID", overageConsumedAt: null } });
+
+  before(async () => {
+    ({ prisma } = await import("@/lib/prisma"));
+    ({ recordCitSuccess, completeCitPayment } = await import("@/lib/cybersource/cit"));
+    ({ fulfillPaidPayment } = await import("@/lib/billing"));
+    userId = (await prisma.user.create({ data: { email, name: "Overage Test", passwordHash: "x", plan: "BASIC" } })).id;
+  });
+  after(async () => {
+    const payments = await prisma.payment.findMany({ where: { userId }, select: { id: true } });
+    await prisma.recurringConsent.deleteMany({ where: { userId } });
+    await prisma.paymentOperation.deleteMany({ where: { paymentId: { in: payments.map((p) => p.id) } } });
+    await prisma.payment.deleteMany({ where: { userId } });
+    await prisma.subscription.deleteMany({ where: { userId } });
+    await prisma.paymentMethod.deleteMany({ where: { userId } });
+    await prisma.user.deleteMany({ where: { id: userId } });
+    await prisma.$disconnect();
+  });
+
+  it("PENDING → доступа нет; после подтверждения PAID — один неиспользованный грант, план и подписки не тронуты", async () => {
+    const p = await newPayment();
+    assert.equal(await openGrants(), 0);
+    const now = new Date();
+    const rec = await recordCitSuccess(p.id, facts(), now);
+    assert.equal(rec.subscriptionId, null);
+    assert.equal(await openGrants(), 0); // данные транзакции записаны, но PAID ещё нет
+    const fresh = await prisma.payment.findUniqueOrThrow({ where: { id: p.id } });
+    await fulfillPaidPayment({ ...fresh, userId }, rec.periodStart, "[test]", { periodEnd: rec.periodEnd });
+    const paid = await prisma.payment.findUniqueOrThrow({ where: { id: p.id } });
+    assert.equal(paid.status, "PAID");
+    assert.equal(paid.rrn, "633014917999");
+    assert.equal(paid.approval, "111222");
+    assert.equal(paid.cardLast4, "4444");
+    assert.equal(paid.payerName, "Overage Test");
+    assert.equal(paid.payerIp, "203.0.113.8");
+    assert.equal(paid.overageFeature, "DOSAR_ANALYSIS");
+    assert.equal(await openGrants(), 1);
+    assert.equal(await prisma.subscription.count({ where: { userId } }), 0);
+    assert.equal(await prisma.paymentMethod.count({ where: { userId } }), 0);
+    const u = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    assert.equal(u.plan, "BASIC");
+    assert.equal(u.planActivatedAt, null);
+    // двойной complete — already_paid, грант один
+    assert.deepEqual(await completeCitPayment({ paymentId: p.id, actorUserId: userId }), { status: "already_paid" });
+    assert.deepEqual(await completeCitPayment({ paymentId: p.id, actorUserId: userId }), { status: "already_paid" });
+    assert.equal(await openGrants(), 1);
+  });
+
+  it("отказ (FAILED) и UNKNOWN с клеймом → гранта нет", async () => {
+    const before = await openGrants();
+    const failed = await newPayment({ status: "FAILED", declineReason: "DECLINED" });
+    assert.equal((await completeCitPayment({ paymentId: failed.id, actorUserId: userId })).status, "failed");
+    const unknown = await newPayment({ status: "UNKNOWN", completionStartedAt: new Date() });
+    assert.deepEqual(await completeCitPayment({ paymentId: unknown.id, actorUserId: userId }), { status: "processing" });
+    await newPayment(); // PENDING
+    assert.equal(await openGrants(), before);
   });
 });

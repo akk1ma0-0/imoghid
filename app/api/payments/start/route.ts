@@ -8,9 +8,10 @@ import { hasOwnAgencyCsSubscription } from "@/lib/agency-subscription-service";
 import { POST as vbInitiate } from "@/app/api/payments/vb-initiate/route";
 import { POST as vbAgencyInitiate } from "@/app/api/payments/vb-agency-initiate/route";
 import { POST as vbSingleAccessInitiate } from "@/app/api/payments/vb-single-access-initiate/route";
+import { POST as vbOverageInitiate } from "@/app/api/payments/vb-overage-initiate/route";
 
-// POST /api/payments/start — единая точка входа кнопок оплаты подписки, мест агентства и «O accesare».
-//   purpose=SUBSCRIPTION (plan) | AGENCY_SEATS (seats, takeOwnerSeat) | SINGLE_ACCESS + agreedToTerms.
+// POST /api/payments/start — единая точка входа кнопок оплаты подписки, мест агентства, «O accesare» и sobre-limit.
+//   purpose=SUBSCRIPTION (plan) | AGENCY_SEATS (seats, takeOwnerSeat) | SINGLE_ACCESS | OVERAGE (feature) + agreedToTerms.
 // CyberSource (PAYMENT_PROVIDER=cybersource; при CS_BETA_ONLY=true — только ADMIN и CS_BETA_EMAILS) →
 // 303 на /app/checkout. Иначе — прежний поток VictoriaBank: форма передаётся как есть в
 // существующие обработчики vb-initiate / vb-agency-initiate (их код не меняется).
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
   const form = await request.formData().catch(() => null);
   if (!form) return NextResponse.json({ error: "Cerere invalidă." }, { status: 400 });
   const purpose = String(form.get("purpose") ?? "");
-  if (purpose !== "SUBSCRIPTION" && purpose !== "AGENCY_SEATS" && purpose !== "SINGLE_ACCESS") {
+  if (purpose !== "SUBSCRIPTION" && purpose !== "AGENCY_SEATS" && purpose !== "SINGLE_ACCESS" && purpose !== "OVERAGE") {
     return NextResponse.json({ error: "Tip de plată invalid." }, { status: 400 });
   }
 
@@ -47,13 +48,14 @@ export async function POST(request: Request) {
   }
 
   // «O accesare»: разовый платёж. CS включён → страница оплаты без сохранения карты; иначе — прежний VB.
-  if (purpose === "SINGLE_ACCESS") {
+  // Доплата sobre-limit (OVERAGE, поле feature) — так же.
+  if (purpose === "SINGLE_ACCESS" || purpose === "OVERAGE") {
     cyberSource = isCyberSourceEnabledFor(user);
   }
 
   if (cyberSource) {
     const q = new URLSearchParams({ purpose: checkoutPurpose });
-    for (const k of ["plan", "seats", "takeOwnerSeat"]) {
+    for (const k of ["plan", "seats", "takeOwnerSeat", "feature"]) {
       const v = form.get(k);
       if (typeof v === "string" && v) q.set(k, v);
     }
@@ -67,5 +69,6 @@ export async function POST(request: Request) {
   form.delete("purpose");
   const forwarded = new Request(request.url, { method: "POST", headers, body: form });
   if (purpose === "SINGLE_ACCESS") return vbSingleAccessInitiate(forwarded);
+  if (purpose === "OVERAGE") return vbOverageInitiate(forwarded);
   return purpose === "SUBSCRIPTION" ? vbInitiate(forwarded) : vbAgencyInitiate(forwarded);
 }

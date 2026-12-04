@@ -10,7 +10,7 @@ import { ServiceConsentLabel } from "@/components/ServiceConsentLabel";
 // сервер. Библиотека грузится по URL и SRI-хешу из capture context. С completeMandate
 // (autoProcessing по умолчанию) mount() возвращает JWT результата; сервер его не принимает на
 // веру — перечитывает транзакцию у CyberSource (/api/payments/cs/complete).
-type Intent = { purpose: "SUBSCRIPTION" | "AGENCY_SEATS" | "AGENCY_TOPUP" | "SINGLE_ACCESS"; plan: string; seats: number | null; takeOwnerSeat: boolean };
+type Intent = { purpose: "SUBSCRIPTION" | "AGENCY_SEATS" | "AGENCY_TOPUP" | "SINGLE_ACCESS" | "OVERAGE"; plan: string; seats: number | null; takeOwnerSeat: boolean; feature?: string };
 
 type UcCheckout = { mount(target: string): Promise<string>; destroy?(): void };
 type UcClient = { createCheckout(opts: { autoProcessing: boolean }): Promise<UcCheckout>; destroy?(): void };
@@ -49,8 +49,8 @@ export function CheckoutClient(props: {
 }) {
   const backHref = props.backHref ?? "/app/pending";
   const [terms, setTerms] = useState(false);
-  // Разовый платёж («O accesare»): одна галочка, без автосписания и без сохранения карты.
-  const oneTime = props.intent.purpose === "SINGLE_ACCESS";
+  // Разовый платёж («O accesare», sobre-limit): одна галочка, без автосписания и без сохранения карты.
+  const oneTime = props.intent.purpose === "SINGLE_ACCESS" || props.intent.purpose === "OVERAGE";
   const [recurring, setRecurring] = useState(false);
   const [phase, setPhase] = useState<"consent" | "loading" | "card" | "verifying" | "error">("consent");
   const [message, setMessage] = useState<string | null>(null);

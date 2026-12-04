@@ -1,8 +1,9 @@
-import type { PaymentPurpose, SubscriptionPlan } from "@prisma/client";
+import type { PaymentPurpose, SubscriptionPlan, UsageFeature } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { isPayablePlan, PLAN_PRICING } from "@/lib/payments";
-import { AGENCY_MIN_SEATS, AGENCY_SEAT_FEE_MDL, SINGLE_ACCESS_FEE_MDL } from "@/lib/plan-limits";
+import { AGENCY_MIN_SEATS, AGENCY_SEAT_FEE_MDL, overageFeeMdl, SINGLE_ACCESS_FEE_MDL } from "@/lib/plan-limits";
+import { isOverageFeature } from "@/lib/one-time-payments";
 import { paymentDescription } from "@/lib/payment-description";
 import { personalPlanPurchaseBlock } from "@/lib/agency";
 import { checkAgencyTopup } from "@/lib/agency-subscription-service";
@@ -12,9 +13,10 @@ import { checkAgencyTopup } from "@/lib/agency-subscription-service";
 // автопродлением (подписка Basic/Pro, НОВОЕ агентство, докупка мест AGENCY_TOPUP) и разовые
 // платежи без сохранения карты (SINGLE_ACCESS).
 export type PaymentIntent = {
-  purpose: Extract<PaymentPurpose, "SUBSCRIPTION" | "AGENCY_SEATS" | "AGENCY_TOPUP" | "SINGLE_ACCESS">;
-  // Разовый платёж («O accesare»): одна галочка, без автосписания, карта не сохраняется.
+  purpose: Extract<PaymentPurpose, "SUBSCRIPTION" | "AGENCY_SEATS" | "AGENCY_TOPUP" | "SINGLE_ACCESS" | "OVERAGE">;
+  // Разовый платёж («O accesare», sobre-limit): одна галочка, без автосписания, карта не сохраняется.
   oneTime?: true;
+  overageFeature?: UsageFeature; // только OVERAGE
   plan: SubscriptionPlan;
   seats: number | null;
   ownerTakesSeat: boolean;
@@ -28,7 +30,7 @@ export type IntentResult = { ok: true; intent: PaymentIntent } | { ok: false; st
 
 export async function resolvePaymentIntent(
   userId: string,
-  input: { purpose?: unknown; plan?: unknown; seats?: unknown; takeOwnerSeat?: unknown },
+  input: { purpose?: unknown; plan?: unknown; seats?: unknown; takeOwnerSeat?: unknown; feature?: unknown },
 ): Promise<IntentResult> {
   if (input.purpose === "SUBSCRIPTION") {
     if (!isPayablePlan(input.plan)) return { ok: false, status: 400, message: "Plan invalid." };
@@ -97,6 +99,29 @@ export async function resolvePaymentIntent(
         ownerTakesSeat: false,
         amount: SINGLE_ACCESS_FEE_MDL,
         description: paymentDescription({ plan, purpose: "SINGLE_ACCESS" }),
+      },
+    };
+  }
+  if (input.purpose === "OVERAGE") {
+    if (!isOverageFeature(input.feature)) return { ok: false, status: 400, message: "Funcție invalidă pentru supra-limit." };
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { plan: true } });
+    if (!user) return { ok: false, status: 404, message: "Utilizator negăsit." };
+    // Сумма — от плана и функции (сервер); null → доплаты нет (Pro cadastru безлимит, нет плана).
+    const fee = overageFeeMdl(user.plan, input.feature);
+    if (fee == null || !user.plan) {
+      return { ok: false, status: 400, message: "Doplata sobre-limit nu este disponibilă pentru această funcție/plan." };
+    }
+    return {
+      ok: true,
+      intent: {
+        purpose: "OVERAGE",
+        oneTime: true,
+        plan: user.plan,
+        seats: null,
+        ownerTakesSeat: false,
+        amount: fee,
+        overageFeature: input.feature,
+        description: paymentDescription({ plan: user.plan, purpose: "OVERAGE", overageFeature: input.feature }),
       },
     };
   }

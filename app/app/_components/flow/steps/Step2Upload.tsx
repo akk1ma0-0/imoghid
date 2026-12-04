@@ -298,8 +298,9 @@ export function Step2Upload({
               />
               <ServiceConsentLabel />
             </label>
-            {/* Форма POST навигирует браузер на страницу VictoriaBank (авто-сабмит HTML). */}
-            <form method="POST" action="/api/payments/vb-overage-initiate">
+            {/* Форма POST → /api/payments/start: страница оплаты CyberSource (или VictoriaBank, если CS выключен). */}
+            <form method="POST" action="/api/payments/start">
+              <input type="hidden" name="purpose" value="OVERAGE" />
               <input type="hidden" name="feature" value={overage.feature} />
               <input type="hidden" name="agreedToTerms" value={overageConsent ? "true" : "false"} />
               <ServiceConsentVersionField />
