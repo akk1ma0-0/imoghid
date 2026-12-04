@@ -1,0 +1,289 @@
+"use client";
+
+import { useMemo, useState, type ReactNode } from "react";
+
+import {
+  BLOCK_META,
+  GEO_DEMO_TEXT,
+  GEO_NOT_FOUND_TEXT,
+  GEO_UNAVAILABLE_TEXT,
+  disclaimerLine,
+  type GeoBlockId,
+} from "@/lib/geo/blocks-meta";
+import type { ApartamenteData, EvalBuilding, EvaluareData, Utilities } from "@/lib/geo/evaluare";
+import { formatCadKey } from "@/lib/geo/format";
+
+// Гео-блоки под результатом RBI: открытые данные (geodata.gov.md, gislocal.md, soluri.gov.md).
+// Каждый блок раскрывается по клику и только тогда запрашивает данные у нашего сервера
+// (/api/geo/<block>); браузер к гос-порталам не обращается. Результат RBI не меняется.
+
+type ApiRes = {
+  block: GeoBlockId;
+  status: "ok" | "no_data" | "unavailable";
+  notFound?: boolean;
+  demo?: boolean;
+  data?: unknown;
+  sourceDate: string | null;
+  consultedAt: string;
+};
+
+type Loaded = { kind: "loading" } | { kind: "done"; res: ApiRes } | { kind: "error"; text: string };
+
+// Порядок блоков на экране. «Apartamente» — кнопка внутри «Evaluare fiscală».
+const ORDER: GeoBlockId[] = ["evaluare"];
+
+const NO_DATA_TEXT: Partial<Record<GeoBlockId, string>> = {
+  evaluare: "Nu sunt date de evaluare pentru acest teren.",
+  apartamente: "Nu sunt apartamente în datele de evaluare.",
+};
+
+async function loadBlock(block: GeoBlockId, cad: string): Promise<Loaded> {
+  try {
+    const r = await fetch(`/api/geo/${block}?cad=${encodeURIComponent(cad)}`, { cache: "no-store" });
+    const j = (await r.json().catch(() => null)) as (ApiRes & { error?: string }) | null;
+    if (!r.ok || !j) return { kind: "error", text: j?.error ?? GEO_UNAVAILABLE_TEXT };
+    return { kind: "done", res: j };
+  } catch {
+    return { kind: "error", text: GEO_UNAVAILABLE_TEXT };
+  }
+}
+
+const lei = (v: number | null) => (v == null ? "—" : `${v.toLocaleString("ro-RO")} lei`);
+const txt = (v: string | null | undefined) => (v && v.trim() ? v : "—");
+
+function Rows({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(140px, 40%) 1fr", gap: "4px 12px", fontSize: 13 }}>
+      {rows.map(([k, v]) => (
+        <div key={k} style={{ display: "contents" }}>
+          <div style={{ color: "var(--ink3)" }}>{k}</div>
+          <div style={{ color: "var(--ink)" }}>{v}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function utilRows(u: Utilities): [string, ReactNode][] {
+  const out: [string, ReactNode][] = [];
+  if (u.energie) out.push(["Energie electrică", u.energie]);
+  if (u.apa) out.push(["Apeduct / apă", u.apa]);
+  if (u.canalizare) out.push(["Canalizare", u.canalizare]);
+  if (u.gaz) out.push(["Gaz", u.gaz]);
+  return out;
+}
+
+function Sub({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--ink2)", marginBottom: 6 }}>{title}</div>
+      {children}
+    </div>
+  );
+}
+
+function BuildingView({ b }: { b: EvalBuilding }) {
+  if (b.neevaluat) return <div style={{ fontSize: 13 }}>Construcția {formatCadKey(b.cad)}: bun imobil neevaluat.</div>;
+  const rows: [string, ReactNode][] = [];
+  if (b.destinatie) rows.push(["Destinația conform RBI", b.destinatie]);
+  if (b.tipUtilizare) rows.push(["Tipul de utilizare", b.tipUtilizare]);
+  if (b.suprafata) rows.push(["Suprafața, m.p.", b.suprafata]);
+  if (b.an) rows.push(["Anul construcției", b.an]);
+  if (b.etaje) rows.push(["Nr. etaje", b.etaje]);
+  if (b.materialPereti) rows.push(["Materialul pereților", b.materialPereti]);
+  if (b.stare) rows.push(["Starea", b.stare]);
+  rows.push(...utilRows(b.utilitati));
+  if (b.incalzire) rows.push(["Încălzire", b.incalzire]);
+  if (b.gradFinalizare) rows.push(["Gradul de finalizare", b.gradFinalizare]);
+  if (!b.isBlock || b.valoare != null) rows.push(["Valoarea estimată", lei(b.valoare)]);
+  return <Rows rows={rows} />;
+}
+
+function Apartments({ cad }: { cad: string }) {
+  const [state, setState] = useState<Loaded | null>(null);
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<"nr" | "etaj">("nr");
+  const units = state?.kind === "done" && state.res.status === "ok" ? (state.res.data as ApartamenteData).units : [];
+  const list = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const f = needle ? units.filter((u) => formatCadKey(u.cad).toLowerCase().includes(needle) || u.cad.includes(needle)) : units;
+    const num = (s: string | null) => (s && /^-?\d+$/.test(s) ? Number(s) : Number.POSITIVE_INFINITY);
+    return [...f].sort((a, b) =>
+      sort === "etaj" ? num(a.etaj) - num(b.etaj) || a.cad.localeCompare(b.cad, "en", { numeric: true }) : a.cad.localeCompare(b.cad, "en", { numeric: true }),
+    );
+  }, [units, q, sort]);
+
+  if (!state) {
+    return (
+      <button
+        className="btn"
+        style={{ marginTop: 10 }}
+        onClick={async () => {
+          setState({ kind: "loading" });
+          setState(await loadBlock("apartamente", cad));
+        }}
+      >
+        Apartamente →
+      </button>
+    );
+  }
+  if (state.kind === "loading") return <p style={{ fontSize: 13, color: "var(--ink3)" }}>Se încarcă apartamentele…</p>;
+  if (state.kind === "error") return <p style={{ fontSize: 13 }}>{state.text}</p>;
+  if (state.res.status !== "ok") return <p style={{ fontSize: 13 }}>{state.res.status === "no_data" ? NO_DATA_TEXT.apartamente : GEO_UNAVAILABLE_TEXT}</p>;
+  return (
+    <Sub title={`Apartamente (${units.length})`}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+        <input type="text" placeholder="Caută după nr. cadastral" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: "1 1 200px", height: 34, padding: "0 10px", fontSize: 13 }} />
+        <select value={sort} onChange={(e) => setSort(e.target.value as "nr" | "etaj")} style={{ height: 34, fontSize: 13 }}>
+          <option value="nr">Sortare: nr. cadastral</option>
+          <option value="etaj">Sortare: etaj</option>
+        </select>
+      </div>
+      <div style={{ maxHeight: 360, overflow: "auto", border: "1px solid var(--line, #eef0f2)", borderRadius: 8 }}>
+        <table style={{ width: "100%", fontSize: 12.5, borderCollapse: "collapse" }}>
+          <thead>
+            <tr style={{ textAlign: "left", color: "var(--ink3)", position: "sticky", top: 0, background: "var(--bg, #fff)" }}>
+              <th style={{ padding: "6px 8px" }}>Nr. cadastral</th>
+              <th style={{ padding: "6px 8px" }}>Suprafața, m.p.</th>
+              <th style={{ padding: "6px 8px" }}>Etaj</th>
+              <th style={{ padding: "6px 8px", textAlign: "right" }}>Valoarea estimată</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((u) => (
+              <tr key={u.cad} style={{ borderTop: "1px solid var(--line, #eef0f2)" }}>
+                <td style={{ padding: "5px 8px", whiteSpace: "nowrap" }}>{formatCadKey(u.cad)}</td>
+                <td style={{ padding: "5px 8px" }}>{u.suprafata ?? "—"}</td>
+                <td style={{ padding: "5px 8px" }}>{txt(u.etaj)}</td>
+                <td style={{ padding: "5px 8px", textAlign: "right", whiteSpace: "nowrap" }}>{lei(u.valoare)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Notes block="apartamente" res={state.res} />
+    </Sub>
+  );
+}
+
+function EvaluareView({ data, cad }: { data: EvaluareData; cad: string }) {
+  const p = data.parcel;
+  return (
+    <div>
+      {p && (
+        <Sub title={`Teren ${formatCadKey(p.cad)}`}>
+          {p.neevaluat ? (
+            <div style={{ fontSize: 13 }}>Bun imobil neevaluat.</div>
+          ) : (
+            <Rows
+              rows={[
+                ["Adresa", txt(p.adresa)],
+                ["Suprafața, ha", txt(p.suprafataHa)],
+                ["Modul de utilizare", txt(p.modUtilizare)],
+                ...(p.drumAcces ? ([["Drum de acces", p.drumAcces]] as [string, ReactNode][]) : []),
+                ...utilRows(p.utilitati),
+                ["Valoarea estimată", lei(p.valoare)],
+              ]}
+            />
+          )}
+        </Sub>
+      )}
+      {data.buildings.map((b) => (
+        <Sub key={b.cad} title={`${b.isBlock ? "Bloc locativ" : "Construcția"} ${formatCadKey(b.cad)}`}>
+          <BuildingView b={b} />
+        </Sub>
+      ))}
+      {/* Список квартир — только для МКД (блок S1 или «… cu apartamente»). */}
+      {data.unitsCount > 0 && data.buildings.some((b) => b.isBlock || /apartament/i.test(b.tipUtilizare ?? "")) && <Apartments cad={cad} />}
+    </div>
+  );
+}
+
+function Notes({ block, res }: { block: GeoBlockId; res: ApiRes }) {
+  const meta = BLOCK_META[block];
+  return (
+    <div style={{ marginTop: 10, fontSize: 11.5, color: "var(--ink3)", lineHeight: 1.5 }}>
+      <div>{disclaimerLine(meta.source, res.sourceDate, res.consultedAt)}</div>
+      {meta.extra.map((e) => (
+        <div key={e}>{e}</div>
+      ))}
+    </div>
+  );
+}
+
+function renderOk(block: GeoBlockId, data: unknown, cad: string): ReactNode {
+  switch (block) {
+    case "evaluare":
+      return <EvaluareView data={data as EvaluareData} cad={cad} />;
+    default:
+      return null;
+  }
+}
+
+function Block({ block, cad, demo }: { block: GeoBlockId; cad: string; demo: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState<Loaded | null>(null);
+  const meta = BLOCK_META[block];
+
+  async function toggle() {
+    const next = !open;
+    setOpen(next);
+    if (next && !state && !demo) {
+      setState({ kind: "loading" });
+      setState(await loadBlock(block, cad));
+    }
+  }
+
+  let body: ReactNode = null;
+  if (demo) body = <p style={{ fontSize: 13 }}>{GEO_DEMO_TEXT}</p>;
+  else if (!state || state.kind === "loading") body = <p style={{ fontSize: 13, color: "var(--ink3)" }}>Se încarcă…</p>;
+  else if (state.kind === "error") body = <p style={{ fontSize: 13 }}>{state.text}</p>;
+  else {
+    const r = state.res;
+    if (r.demo) body = <p style={{ fontSize: 13 }}>{GEO_DEMO_TEXT}</p>;
+    else if (r.status === "unavailable") body = <p style={{ fontSize: 13 }}>{GEO_UNAVAILABLE_TEXT}</p>;
+    else if (r.status === "no_data")
+      body = (
+        <>
+          <p style={{ fontSize: 13 }}>{r.notFound ? GEO_NOT_FOUND_TEXT : NO_DATA_TEXT[block] ?? GEO_UNAVAILABLE_TEXT}</p>
+          {!r.notFound && <Notes block={block} res={r} />}
+        </>
+      );
+    else
+      body = (
+        <>
+          {renderOk(block, r.data, cad)}
+          <Notes block={block} res={r} />
+        </>
+      );
+  }
+
+  return (
+    <div style={{ border: "1px solid var(--line, #eef0f2)", borderRadius: 10, marginTop: 8 }}>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 14px", background: "none", border: 0, cursor: "pointer", fontSize: 14, fontWeight: 600, color: "var(--ink)" }}
+      >
+        <span>{meta.title}</span>
+        <span aria-hidden style={{ color: "var(--ink3)" }}>{open ? "▲" : "▼"}</span>
+      </button>
+      {open && <div style={{ padding: "0 14px 12px" }}>{body}</div>}
+    </div>
+  );
+}
+
+export function GeoBlocks({ cad, demo = false }: { cad: string; demo?: boolean }) {
+  return (
+    <div style={{ marginTop: 18 }}>
+      <div style={{ fontSize: 13, fontWeight: 700, color: "var(--ink2)" }}>Date deschise despre teren</div>
+      <div style={{ fontSize: 12, color: "var(--ink3)", marginTop: 2 }}>
+        Informație suplimentară din portaluri publice. Nu modifică datele din registru de mai sus.
+      </div>
+      {ORDER.map((b) => (
+        <Block key={b} block={b} cad={cad} demo={demo} />
+      ))}
+    </div>
+  );
+}

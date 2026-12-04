@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useDemo } from "@/app/contexts/DemoContext";
 import { DEMO_CADASTRU_RESULT } from "@/lib/demo-data";
+import { GeoBlocks } from "./GeoBlocks";
 import {
   CAD_ERROR_TEXT,
   CAD_NO_RIGHTS_DATA_TEXT,
@@ -224,6 +225,9 @@ export default function CadastruPage() {
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [manualMode, setManualMode] = useState(false);
+  // Номер из успешного ответа проверки RBI (поле номера в карточке редактируемое — гео-блоки берут
+  // именно проверенный номер). null — проверки не было (ручной ввод, OCR, ошибка).
+  const [checkedCad, setCheckedCad] = useState<string | null>(null);
   const [ocrRawText, setOcrRawText] = useState<string | null>(null);
   const [parseWarn, setParseWarn] = useState<string | null>(null);
 
@@ -364,6 +368,7 @@ export default function CadastruPage() {
     setOverage(null);
     setManualMode(false);
     setResultSource(null);
+    setCheckedCad(null);
     setOcrRawText(null);
     setParseWarn(null);
     // Без адресного поиска принимается только кадастровый номер: невалидный формат ловим
@@ -417,6 +422,7 @@ export default function CadastruPage() {
       setTrace((data.trace as TraceStep[]) ?? null);
       setRecord({ cadastralNo: String(data.cadastralNo), record: data.record as CadRecord });
       setResultSource(data.source === "mock" ? "mock" : data.source === "demo" ? "demo" : "live");
+      if (data.source !== "demo") setCheckedCad(String(data.cadastralNo));
       return;
     }
     if (data.status === "picker") {
@@ -756,6 +762,13 @@ export default function CadastruPage() {
                     Creați dosarul ↓
                   </button>
                 </div>
+
+                {/* Гео-блоки (открытые данные) — под результатом RBI, грузятся по клику. */}
+                {resultSource === "demo" ? (
+                  <GeoBlocks cad={record.cadastralNo} demo />
+                ) : (
+                  checkedCad && !manualMode && <GeoBlocks key={checkedCad} cad={checkedCad} />
+                )}
               </div>
             )}
           </div>
