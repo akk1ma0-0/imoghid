@@ -269,11 +269,33 @@ export function gfiUrl(base: string, layers: readonly string[], point: EN, half 
 
 export const EVALUARE_TTL_DAYS = 7;
 
+export function mergeFeatureCollections(a: string, b: string): string {
+  const fa = (parseJson(a) as { features?: unknown[] } | null)?.features ?? [];
+  const fb = (parseJson(b) as { features?: unknown[] } | null)?.features ?? [];
+  return JSON.stringify({ type: "FeatureCollection", features: [...fa, ...fb] });
+}
+
+async function largestBuildingPoint(ctx: BlockCtx, deps: GeoFetchDeps): Promise<EN | null> {
+  const { getConstructii } = await import("@/lib/geo/constructii");
+  const c = await getConstructii(ctx, deps);
+  const list = (c.status === "ok" ? c.data?.buildings ?? [] : []).filter((b) => b.point);
+  list.sort((x, y) => (y.areaM2 ?? 0) - (x.areaM2 ?? 0));
+  return list[0]?.point ?? null;
+}
+
 export async function getEvaluare(ctx: BlockCtx, deps: GeoFetchDeps = {}): Promise<CachedOutcome<Stored>> {
   return cached<Stored>("evaluare", ctx.parcel.key, EVALUARE_TTL_DAYS, async () => {
     const r = await geoFetch(gfiUrl(CONTESTARE_WMS, CONTESTARE_LAYERS, ctx.parcel.point), deps);
     if (!r.ok) return { status: "unavailable", reason: `eval_${r.kind}` };
-    return parseEvaluare(r.text, ctx.parcel.key);
+    const first = parseEvaluare(r.text, ctx.parcel.key);
+    if (first.status === "unavailable" || (first.data?.evaluare.buildings.length ?? 0) > 0) return first;
+    // Точка участка не попала ни в одно строение (а в HTML участка строений нет): один доп. запрос
+    // в точке самого большого строения участка (контуры — из блока «Construcții»).
+    const point = await largestBuildingPoint(ctx, deps);
+    if (!point) return first;
+    const r2 = await geoFetch(gfiUrl(CONTESTARE_WMS, CONTESTARE_LAYERS, point), deps);
+    if (!r2.ok) return first.status === "ok" ? first : { status: "unavailable", reason: `eval2_${r2.kind}` };
+    return parseEvaluare(mergeFeatureCollections(r.text, r2.text), ctx.parcel.key);
   });
 }
 

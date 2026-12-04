@@ -11,6 +11,7 @@ import {
   type GeoBlockId,
 } from "@/lib/geo/blocks-meta";
 import type { ApartamenteData, EvalBuilding, EvaluareData, Utilities } from "@/lib/geo/evaluare";
+import type { ConstructieView } from "@/lib/geo/constructii";
 import { formatCadKey } from "@/lib/geo/format";
 
 // Гео-блоки под результатом RBI: открытые данные (geodata.gov.md, gislocal.md, soluri.gov.md).
@@ -30,11 +31,12 @@ type ApiRes = {
 type Loaded = { kind: "loading" } | { kind: "done"; res: ApiRes } | { kind: "error"; text: string };
 
 // Порядок блоков на экране. «Apartamente» — кнопка внутри «Evaluare fiscală».
-const ORDER: GeoBlockId[] = ["evaluare"];
+const ORDER: GeoBlockId[] = ["evaluare", "constructii"];
 
 const NO_DATA_TEXT: Partial<Record<GeoBlockId, string>> = {
   evaluare: "Nu sunt date de evaluare pentru acest teren.",
   apartamente: "Nu sunt apartamente în datele de evaluare.",
+  constructii: "Nu sunt construcții înregistrate pe acest teren.",
 };
 
 async function loadBlock(block: GeoBlockId, cad: string): Promise<Loaded> {
@@ -199,6 +201,28 @@ function EvaluareView({ data, cad }: { data: EvaluareData; cad: string }) {
   );
 }
 
+function ConstructiiView({ list }: { list: ConstructieView[] }) {
+  return (
+    <div style={{ marginTop: 8 }}>
+      {list.map((c) => {
+        const details = [c.destinatie ?? c.tipUtilizare, c.an ? `anul ${c.an}` : null, c.etaje ? `${c.etaje} etaje` : null].filter(Boolean).join(" · ");
+        return (
+          <div key={c.cad} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 13, padding: "6px 0", borderTop: "1px solid var(--line, #eef0f2)" }}>
+            <div>
+              <div style={{ fontWeight: 600 }}>{formatCadKey(c.cad)}</div>
+              {details && <div style={{ color: "var(--ink3)", fontSize: 12 }}>{details}</div>}
+            </div>
+            <div style={{ whiteSpace: "nowrap" }}>{c.aria ?? "—"}</div>
+          </div>
+        );
+      })}
+      <div style={{ fontSize: 11.5, color: "var(--ink3)", marginTop: 6 }}>
+        Detaliile (anul, nr. etaje, destinația) apar după deschiderea blocului „Evaluare fiscală”, dacă sunt disponibile.
+      </div>
+    </div>
+  );
+}
+
 function Notes({ block, res }: { block: GeoBlockId; res: ApiRes }) {
   const meta = BLOCK_META[block];
   return (
@@ -215,6 +239,8 @@ function renderOk(block: GeoBlockId, data: unknown, cad: string): ReactNode {
   switch (block) {
     case "evaluare":
       return <EvaluareView data={data as EvaluareData} cad={cad} />;
+    case "constructii":
+      return <ConstructiiView list={(data as { buildings: ConstructieView[] }).buildings} />;
     default:
       return null;
   }

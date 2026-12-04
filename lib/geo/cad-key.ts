@@ -74,3 +74,9 @@ export function cqlCodeLiteral(code: string): string {
   if (!/^[0-9.]+$/.test(code)) throw new Error("invalid cadastral code literal");
   return `'${code}'`;
 }
+
+// Префикс для LIKE: '<цифры и точки>%'.
+export function cqlPrefixLike(prefix: string): string {
+  if (!/^[0-9.]+$/.test(prefix)) throw new Error("invalid cadastral prefix");
+  return `'${prefix}%'`;
+}
