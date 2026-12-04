@@ -6,6 +6,7 @@ import { AGENCY_MIN_SEATS, AGENCY_SEAT_FEE_MDL, overageFeeMdl, SINGLE_ACCESS_FEE
 import { isOverageFeature } from "@/lib/one-time-payments";
 import { paymentDescription } from "@/lib/payment-description";
 import { personalPlanPurchaseBlock } from "@/lib/agency";
+import { TOPUP_UNAVAILABLE_MSG } from "@/lib/agency-topup-message";
 import { checkAgencyTopup } from "@/lib/agency-subscription-service";
 
 // Что покупает пользователь и за сколько — только сервер решает сумму. Правила те же, что в
@@ -52,7 +53,7 @@ export async function resolvePaymentIntent(
     const seats = Number(input.seats);
     const existing = await prisma.agency.findUnique({ where: { ownerId: userId }, select: { id: true } });
     if (existing) {
-      return { ok: false, status: 409, message: "Suplimentarea locurilor se face deocamdată prin plata obișnuită." };
+      return { ok: false, status: 409, message: TOPUP_UNAVAILABLE_MSG };
     }
     if (!Number.isInteger(seats) || seats < AGENCY_MIN_SEATS) {
       return { ok: false, status: 400, message: `Un pachet HUB/Agenție începe de la ${AGENCY_MIN_SEATS} locuri.` };

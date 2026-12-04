@@ -7,11 +7,12 @@ import { generateOrder } from "@/lib/payments";
 import { payerSnapshot } from "@/lib/payer-snapshot";
 import { paymentDescription } from "@/lib/payment-description";
 import { AGENCY_SEAT_FEE_MDL, AGENCY_MIN_SEATS } from "@/lib/plan-limits";
+import { TOPUP_UNAVAILABLE_MSG } from "@/lib/agency-topup-message";
 import { buildPaymentFormHtml, formatAmount, vbConfig } from "@/lib/vb-egateway";
 
 // POST /api/payments/vb-agency-initiate { seats } — покупка мест HUB/Agenție (450 MDL/место).
-// Новое агентство: минимум 3 места по дефолтной цене. Докупка к существующему: от 1 места по
-// цене агентства (в т.ч. договорной negotiated). Сумма считается ТОЛЬКО на сервере.
+// Только новое агентство: минимум 3 места по дефолтной цене (докупка — только CyberSource, здесь 409).
+// Сумма считается ТОЛЬКО на сервере.
 // Создаёт Payment(purpose=AGENCY_SEATS, seats); само агентство создаёт/продлевает callback.
 export async function POST(request: Request) {
   const sess = await requireSession();
@@ -29,21 +30,12 @@ export async function POST(request: Request) {
   const form = await request.formData().catch(() => null);
   const seats = form ? Number(form.get("seats")) : NaN;
 
-  // Уже есть агентство у этого владельца? → докупка (мин. 1), цена агентства (в т.ч. договорная).
-  const existing = await prisma.agency.findUnique({
-    where: { ownerId: sess.userId },
-    select: { pricePerSeatMdl: true },
-  });
-  const minSeats = existing ? 1 : AGENCY_MIN_SEATS;
-  if (!Number.isInteger(seats) || seats < minSeats) {
-    return NextResponse.json(
-      {
-        error: existing
-          ? "Numărul de locuri suplimentare trebuie să fie cel puțin 1."
-          : `Un pachet HUB/Agenție începe de la ${AGENCY_MIN_SEATS} locuri.`,
-      },
-      { status: 400 },
-    );
+  // Докупка мест к существующему агентству через VictoriaBank больше не поддерживается: она идёт
+  // только через CyberSource (AGENCY_TOPUP). Этот роут — только для нового агентства.
+  const existing = await prisma.agency.findUnique({ where: { ownerId: sess.userId }, select: { id: true } });
+  if (existing) return NextResponse.json({ error: TOPUP_UNAVAILABLE_MSG }, { status: 409 });
+  if (!Number.isInteger(seats) || seats < AGENCY_MIN_SEATS) {
+    return NextResponse.json({ error: `Un pachet HUB/Agenție începe de la ${AGENCY_MIN_SEATS} locuri.` }, { status: 400 });
   }
 
   // Владелец отметил «беру место себе» → callback создаст self-membership + plan=HUB.
@@ -59,8 +51,7 @@ export async function POST(request: Request) {
   });
   if (!user) return NextResponse.json({ error: "Utilizator negăsit." }, { status: 404 });
 
-  const pricePerSeat = existing?.pricePerSeatMdl ?? AGENCY_SEAT_FEE_MDL;
-  const amount = formatAmount(seats * pricePerSeat);
+  const amount = formatAmount(seats * AGENCY_SEAT_FEE_MDL);
 
   // Уникальный ORDER (одна повторная попытка на коллизию). purpose=AGENCY_SEATS + seats.
   // plan=HUB — справочно (это оплата тарифа HUB); активацию/создание агентства делает callback.

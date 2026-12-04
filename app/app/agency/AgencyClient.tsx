@@ -1,5 +1,6 @@
 "use client";
 
+import { TOPUP_UNAVAILABLE_MSG } from "@/lib/agency-topup-message";
 import { ServiceConsentLabel, ServiceConsentVersionField } from "@/components/ServiceConsentLabel";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -41,6 +42,7 @@ export function AgencyClient({
   subscription = null,
   seatsConsentVersion = "",
   cardUpdated = false,
+  topupUnavailable = false,
 }: {
   agency: Agency | null;
   feePerSeat: number;
@@ -49,10 +51,10 @@ export function AgencyClient({
   subscription?: AgencySubscriptionView | null;
   seatsConsentVersion?: string;
   cardUpdated?: boolean;
+  topupUnavailable?: boolean;
 }) {
   const router = useRouter();
   const [agreed, setAgreed] = useState(false);
-  const [topupAgreed, setTopupAgreed] = useState(false);
   const [takeSeat, setTakeSeat] = useState(false);
   const [buySeats, setBuySeats] = useState(agency ? 1 : minSeats);
   const [code, setCode] = useState<string | null>(null);
@@ -216,6 +218,12 @@ export function AgencyClient({
         <AgencySubscriptionBlock sub={subscription} seatsConsentVersion={seatsConsentVersion} cardUpdated={cardUpdated} />
       )}
 
+      {topupUnavailable && (
+        <div className="notice amber" style={{ marginTop: 12 }}>
+          <div className="notice-dot" /><div><b>{TOPUP_UNAVAILABLE_MSG}</b></div>
+        </div>
+      )}
+
       {error && (
         <div className="notice red" style={{ marginTop: 12 }}>
           <div className="notice-dot" /><div><b>{error}</b></div>
@@ -234,19 +242,9 @@ export function AgencyClient({
         <button className="btn solid" disabled={busy || free <= 0} onClick={generateCode}>
           Generează cod de invitație
         </button>
-        {/* Агентство VictoriaBank — прежняя докупка; при подписке с автопродлением — блок выше. */}
-        {!subscription && (
-          <form method="POST" action="/api/payments/start" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <input type="hidden" name="purpose" value="AGENCY_SEATS" />
-            <input type="hidden" name="agreedToTerms" value={topupAgreed ? "true" : "false"} />
-            <ServiceConsentVersionField />
-            <input type="number" name="seats" min={1} defaultValue={1} style={{ width: 72, height: 38, padding: "0 10px" }} title="Locuri suplimentare" />
-            <button type="submit" className="btn" disabled={!topupAgreed}>Cumpără locuri suplimentare</button>
-            <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 12.5, cursor: "pointer", flexBasis: "100%" }}>
-              <input type="checkbox" checked={topupAgreed} onChange={(e) => setTopupAgreed(e.target.checked)} style={{ marginTop: 2 }} />
-              <ServiceConsentLabel />
-            </label>
-          </form>
+        {/* Докупка мест — только через подписку CyberSource (блок выше). Без неё — поддержка. */}
+        {!subscription && !topupUnavailable && (
+          <p style={{ fontSize: 12.5, color: "var(--ink3)", lineHeight: 1.5, margin: 0, alignSelf: "center" }}>{TOPUP_UNAVAILABLE_MSG}</p>
         )}
       </div>
       {free <= 0 && (

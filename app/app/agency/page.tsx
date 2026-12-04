@@ -50,6 +50,7 @@ export default async function AgencyPage({ searchParams }: { searchParams: Promi
       subscription={subscription}
       seatsConsentVersion={AGENCY_SEATS_CONSENT_VERSION}
       cardUpdated={sp.card === "updated"}
+      topupUnavailable={sp.topup === "unavailable"}
     />
   );
 }

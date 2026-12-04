@@ -7,8 +7,9 @@ import type { UserRole } from "@prisma/client";
 //     По умолчанию выключен.
 //   PAYMENT_PROVIDER не задан / другое значение → прежний поток VictoriaBank для всех.
 // Исключения вне этой функции (не зависят от флагов): /api/payments/start, страница и
-// capture-context оплаты дополнительно пускают владельцев своей подписки CyberSource; докупка
-// мест агентства без агентской подписки CyberSource идёт в VictoriaBank.
+// capture-context оплаты дополнительно пускают владельцев своей подписки CyberSource. Докупка мест
+// агентства (AGENCY_TOPUP) — ВСЕГДА CyberSource и не зависит от этих флагов; без агентской подписки
+// CyberSource она недоступна (см. lib/agency-purchase-route.ts).
 export function paymentProvider(): "victoriabank" | "cybersource" {
   return (process.env.PAYMENT_PROVIDER ?? "").trim().toLowerCase() === "cybersource" ? "cybersource" : "victoriabank";
 }
