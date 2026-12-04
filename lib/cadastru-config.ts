@@ -13,6 +13,16 @@ export const ENABLE_ADDRESS_SEARCH = false;
 export const CAD_NUMBER_RE = /^\d{7}(\.\d{3,4}(\.\d{2,4}(\.\d{2,4})?)?)?$/;
 export const CAD_FORMAT_EXAMPLE = "0100109.159.02.001";
 
+// Постоянная подсказка под полем поиска (не placeholder — не исчезает при вводе).
+export const CAD_HINT_NUMBER = "Exemplu: 0100111.0111.01.0111";
+export const CAD_HINT_ADDRESS = "Exemplu: mun. Chișinău, bd. Decebal 99";
+export const CAD_SEARCH_PLACEHOLDER = "Număr cadastral";
+
+// Строки подсказки: номер всегда; адрес — только при включённом поиске по адресу.
+export function cadSearchHints(addressSearch: boolean = ENABLE_ADDRESS_SEARCH): string[] {
+  return addressSearch ? [CAD_HINT_NUMBER, CAD_HINT_ADDRESS] : [CAD_HINT_NUMBER];
+}
+
 // ── Повторные попытки к коннектору (рекомендация AGE: умеренный темп, растущие паузы) ──
 // До 2 повторов с паузами 1 с и 3 с — только при временных сбоях (TIMEOUT / UNREACHABLE / 5xx без
 // кода коннектора). NOT_FOUND, INVALID_INPUT, WSSEC, UNAUTHORIZED и SOAP_FAULT с кодом не повторяем.

@@ -6,8 +6,9 @@ import { useDemo } from "@/app/contexts/DemoContext";
 import { DEMO_CADASTRU_RESULT } from "@/lib/demo-data";
 import {
   CAD_ERROR_TEXT,
-  CAD_FORMAT_EXAMPLE,
   CAD_NO_RIGHTS_DATA_TEXT,
+  CAD_SEARCH_PLACEHOLDER,
+  cadSearchHints,
   ENABLE_ADDRESS_SEARCH,
   isValidCadastralNumber,
 } from "@/lib/cadastru-config";
@@ -517,11 +518,8 @@ export default function CadastruPage() {
                 <input
                   id="search-input"
                   type="text"
-                  placeholder={
-                    ENABLE_ADDRESS_SEARCH
-                      ? "Adresă sau număr cadastral"
-                      : `ex. ${CAD_FORMAT_EXAMPLE}`
-                  }
+                  placeholder={ENABLE_ADDRESS_SEARCH ? "Adresă sau număr cadastral" : CAD_SEARCH_PLACEHOLDER}
+                  aria-describedby="search-hint"
                   style={{
                     flex: 1,
                     height: 54,
@@ -558,6 +556,12 @@ export default function CadastruPage() {
                 >
                   ✎ Verifică manual
                 </button>
+              </div>
+              {/* Постоянная подсказка формата — видна и во время ввода. */}
+              <div id="search-hint" style={{ fontSize: 12.5, color: "var(--ink3)", marginTop: 6, lineHeight: 1.5 }}>
+                {cadSearchHints().map((h) => (
+                  <div key={h}>{h}</div>
+                ))}
               </div>
             </div>
 
