@@ -248,7 +248,7 @@ export function parseEvaluare(text: string, parcelKey: string): Outcome<Stored> 
   };
 }
 
-export function gfiUrl(base: string, layers: readonly string[], point: EN, half = 2, featureCount = 20): string {
+export function gfiUrl(base: string, layers: readonly string[], point: EN, half = 2, featureCount = 20, infoFormat = "application/json"): string {
   const q = new URLSearchParams({
     service: "WMS",
     version: "1.1.1",
@@ -259,7 +259,7 @@ export function gfiUrl(base: string, layers: readonly string[], point: EN, half 
     height: "101",
     x: "50",
     y: "50",
-    info_format: "application/json",
+    info_format: infoFormat,
     feature_count: String(featureCount),
     layers: layers.join(","),
     query_layers: layers.join(","),

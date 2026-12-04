@@ -13,6 +13,8 @@ import {
 import type { ApartamenteData, EvalBuilding, EvaluareData, Utilities } from "@/lib/geo/evaluare";
 import type { ConstructieView } from "@/lib/geo/constructii";
 import type { PlanuriData } from "@/lib/geo/planuri";
+import type { RiscuriData } from "@/lib/geo/riscuri";
+import type { SolData } from "@/lib/geo/sol";
 import type { ZonareData } from "@/lib/geo/zonare";
 import { formatCadKey } from "@/lib/geo/format";
 
@@ -33,7 +35,7 @@ type ApiRes = {
 type Loaded = { kind: "loading" } | { kind: "done"; res: ApiRes } | { kind: "error"; text: string };
 
 // Порядок блоков на экране. «Apartamente» — кнопка внутри «Evaluare fiscală».
-const ORDER: GeoBlockId[] = ["evaluare", "constructii", "zonare", "planuri"];
+const ORDER: GeoBlockId[] = ["evaluare", "constructii", "zonare", "planuri", "riscuri", "sol"];
 
 const NO_DATA_TEXT: Partial<Record<GeoBlockId, string>> = {
   evaluare: "Nu sunt date de evaluare pentru acest teren.",
@@ -41,6 +43,7 @@ const NO_DATA_TEXT: Partial<Record<GeoBlockId, string>> = {
   constructii: "Nu sunt construcții înregistrate pe acest teren.",
   zonare: "Nu sunt date de zonare pentru acest teren sau pentru această localitate.",
   planuri: "Nu sunt planuri urbanistice (PUZ/PUD) înregistrate pentru acest teren. Datele sunt disponibile doar pentru mun. Chișinău.",
+  sol: "Nu sunt date despre sol în acest punct (de regulă, teren urban).",
 };
 
 async function loadBlock(block: GeoBlockId, cad: string): Promise<Loaded> {
@@ -285,6 +288,50 @@ function PlanuriView({ data }: { data: PlanuriData }) {
   );
 }
 
+function RiscuriView({ data }: { data: RiscuriData }) {
+  const rows: [string, ReactNode][] = [["Seismicitate (zona seismică)", data.seismic != null ? `${data.seismic} grade` : "—"]];
+  if (data.chisinau) {
+    rows.push(["Umpluturi de sol (adâncime max.)", data.fillSoilMaxDepthM != null ? `${data.fillSoilMaxDepthM} m` : data.partial ? "—" : "nu sunt"]);
+    rows.push(["Centrul istoric (zonă protejată)", data.historicalCentre == null ? "—" : data.historicalCentre.inside ? "da" : "nu"]);
+  }
+  return (
+    <div>
+      <div style={{ marginTop: 8 }}>
+        <Rows rows={rows} />
+      </div>
+      {data.chisinau && data.historicalCentre?.inside && data.historicalCentre.text && (
+        <div style={{ fontSize: 12, color: "var(--ink3)", marginTop: 6, whiteSpace: "pre-line" }}>{data.historicalCentre.text}</div>
+      )}
+      {data.chisinau && data.geology && data.geology.length > 0 && (
+        <Sub title={data.geology.length > 1 ? "Geologia inginerească — terenul se află în mai multe zone" : "Geologia inginerească"}>
+          {data.geology.map((g) => (
+            <div key={g.code} style={{ marginBottom: 8 }}>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>Zona {g.code}</div>
+              <ZoneText text={g.text} />
+            </div>
+          ))}
+        </Sub>
+      )}
+      {!data.chisinau && (
+        <div style={{ fontSize: 12.5, color: "var(--ink3)", marginTop: 8 }}>
+          Geologia inginerească, umpluturile de sol și centrul istoric sunt disponibile doar pentru mun. Chișinău.
+        </div>
+      )}
+      {data.partial && <div style={{ fontSize: 12, color: "var(--ink3)", marginTop: 6 }}>Unele surse nu au răspuns; datele pot fi incomplete.</div>}
+    </div>
+  );
+}
+
+function SolView({ data }: { data: SolData }) {
+  return (
+    <div style={{ marginTop: 8 }}>
+      {data.soils.map((s) => (
+        <Rows key={s.name} rows={[["Tipul de sol", s.name], ["Nota de bonitate", s.bonitet != null ? String(s.bonitet) : "—"]]} />
+      ))}
+    </div>
+  );
+}
+
 function Notes({ block, res }: { block: GeoBlockId; res: ApiRes }) {
   const meta = BLOCK_META[block];
   return (
@@ -307,6 +354,10 @@ function renderOk(block: GeoBlockId, data: unknown, cad: string): ReactNode {
       return <ZonareView data={data as ZonareData} />;
     case "planuri":
       return <PlanuriView data={data as PlanuriData} />;
+    case "riscuri":
+      return <RiscuriView data={data as RiscuriData} />;
+    case "sol":
+      return <SolView data={data as SolData} />;
     default:
       return null;
   }

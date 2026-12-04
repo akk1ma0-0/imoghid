@@ -13,6 +13,7 @@ export type Outcome<T> = {
   data?: T;
   sourceDate?: string | null; // дата актуальности от источника, если он её указывает
   reason?: string; // только для логов (без персональных данных)
+  ttlDays?: number; // переопределить срок кэша (например, 1 день для частичного результата)
 };
 
 export type CachedOutcome<T> = Outcome<T> & { cache: "hit" | "miss"; fetchedAt: Date };
@@ -36,7 +37,8 @@ export async function readCache<T>(block: string, key: string, now: Date = new D
 
 export async function writeCache<T>(block: string, key: string, out: Outcome<T>, ttlDays: number, now: Date = new Date()): Promise<void> {
   if (out.status === "unavailable") return;
-  const days = out.status === "no_data" ? Math.min(ttlDays, NO_DATA_TTL_DAYS) : ttlDays;
+  const base = out.ttlDays ?? ttlDays;
+  const days = out.status === "no_data" ? Math.min(base, NO_DATA_TTL_DAYS) : base;
   const data = {
     status: out.status,
     payload: (out.data ?? undefined) as Prisma.InputJsonValue | undefined,
