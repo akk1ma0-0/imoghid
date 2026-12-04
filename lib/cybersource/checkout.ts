@@ -8,8 +8,10 @@
 // Поля (developer.cybersource.com, Unified Checkout → Sessions API / Capture Context):
 //   targetOrigins (https, без wildcard), allowedCardNetworks, allowedPaymentTypes, country, locale,
 //   captureMandate.*, completeMandate.{type, decisionManager, consumerAuthentication, tms{tokenCreate,tokenTypes}},
-//   data.orderInformation.amountDetails.{totalAmount,currency}, data.clientReferenceInformation.code.
+//   data.orderInformation.{amountDetails.{totalAmount,currency}, billTo.{firstName,lastName,email,phoneNumber,country}},
+//   data.clientReferenceInformation.code.
 //   clientVersion не передаём — сервер выбирает актуальную совместимую версию (рекомендация документации).
+import { buildBillTo, type BillTo } from "@/lib/cybersource/bill-to";
 import { csRequest, CsTransportError, safePathId } from "@/lib/cybersource/client";
 import { transactionFactsOf, type TxnFacts } from "@/lib/cybersource/cit-validation";
 import { buildTargetOrigins, extraExplicitOrigins } from "@/lib/cybersource/target-origins";
@@ -47,6 +49,8 @@ export type CaptureContextArgs = {
   // false — разовый платёж (O accesare, sobre-limit): токены TMS не создаются, карта не сохраняется.
   // По умолчанию true — подписка и смена карты (нужны токены для автосписания).
   storeCard?: boolean;
+  // Данные плательщика (имя, e-mail, телефон, страна MD) → data.orderInformation.billTo. Только CIT.
+  billTo?: BillTo;
 };
 
 // Тело POST /uc/v1/sessions. Чистая функция — проверяется тестом (без сети).
@@ -72,7 +76,10 @@ export function captureContextBody(args: CaptureContextArgs, targetOrigins: stri
       ...(storeCard ? { tms: { tokenCreate: true, tokenTypes: ["customer", "paymentInstrument"] } } : {}),
     },
     data: {
-      orderInformation: { amountDetails: { totalAmount: args.amount, currency: args.currency } },
+      orderInformation: {
+        amountDetails: { totalAmount: args.amount, currency: args.currency },
+        ...(args.billTo ? { billTo: args.billTo } : {}),
+      },
       clientReferenceInformation: { code: args.referenceCode },
     },
   };

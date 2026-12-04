@@ -12,6 +12,7 @@ import { isOneTimePurpose } from "@/lib/one-time-payments";
 import { AGENCY_TOPUP_CONSENT_VERSION, ONE_TIME_CONSENT_VERSION, RECURRING_CONSENT_VERSION, SERVICE_CONSENT_VERSION } from "@/lib/recurring-consent";
 import { csConsentError, csOneTimeConsentError } from "@/lib/service-consent";
 import { hasOwnAgencyCsSubscription } from "@/lib/agency-subscription-service";
+import { buildBillTo } from "@/lib/cybersource/bill-to";
 import { createCaptureContext } from "@/lib/cybersource/checkout";
 import { checkPersonalCheckout, hasOwnCsSubscription } from "@/lib/plan-change-service";
 
@@ -112,7 +113,7 @@ export async function POST(request: Request) {
   });
 
   // Разовый платёж — без токенов TMS: карта не сохраняется, MIT/подписки нет.
-  const cc = await createCaptureContext({ amount, currency, referenceCode: payment.order, storeCard: !intent.oneTime });
+  const cc = await createCaptureContext({ amount, currency, referenceCode: payment.order, storeCard: !intent.oneTime, billTo: buildBillTo(user) });
   if (!cc.ok) {
     await prisma.payment.update({
       where: { id: payment.id },
