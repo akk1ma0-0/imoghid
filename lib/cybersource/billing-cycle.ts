@@ -9,7 +9,9 @@
 // Идемпотентность: строка Payment (subscriptionId, periodStart, attemptNo) создаётся до вызова API
 // (payments.ts → claimChargeAttempt); переходы подписки — условными updateMany (повторный/
 // параллельный запуск не продлевает период дважды). Таймаут/5xx → Payment UNKNOWN, повторного
-// списания нет, пока исход не прояснит сверка (search.ts).
+// списания нет, пока исход не прояснит сверка (search.ts). PAID-попытка за текущий период, после
+// которой подписка не продлена (сбой между записью PAID и продлением), продлевается без нового
+// запроса в CyberSource (applyPaidAttempt) — и в шаге 0 charge(), и при duplicate:PAID.
 // Агентские подписки (kind AGENCY): сумма = места периода × цена места агентства, сверяется с
 // последним согласием (иначе удержание PRICE_CHANGED); продление двигает Agency.planExpiresAt
 // (доступ участников), а не личный план владельца. См. ветки *Agency ниже.
@@ -46,8 +48,11 @@ import {
   sendSubscriptionEndedEmail,
 } from "@/lib/email";
 
-const IN_FLIGHT_MS = 15 * 60 * 1000; // PENDING-попытка моложе — её ещё обрабатывает другой запуск
-const NOT_FOUND_GIVE_UP_MS = 60 * 60 * 1000; // UNKNOWN, которого нет в CyberSource через час, — не прошёл
+export const IN_FLIGHT_MS = 15 * 60 * 1000; // PENDING-попытка моложе — её ещё обрабатывает другой запуск
+// PENDING/UNKNOWN, которого нет в поиске CyberSource дольше этого, считаем не прошедшим (FAILED) и
+// разрешаем следующую попытку. С запасом на задержку индекса поиска: ложное «не найдено» привело
+// бы к повторному списанию за тот же период.
+export const NOT_FOUND_GIVE_UP_MS = 6 * 60 * 60 * 1000;
 const UPGRADE_WINDOW_MS = 60 * 60 * 1000; // клиент оплачивает переход Basic → Pro — старую подписку не списываем
 
 type Sub = Subscription & {
@@ -173,6 +178,18 @@ async function remind(sub: Sub): Promise<string> {
 async function charge(sub: Sub, now: Date): Promise<string> {
   const periodStart = sub.currentPeriodEnd; // оплачиваемый период начинается с конца текущего
 
+  // 0) Списание за этот период уже прошло (PAID), а подписка не продлена — процесс упал между
+  //    записью PAID и продлением. Продлеваем без нового запроса в CyberSource.
+  const paid = await prisma.payment.findFirst({
+    where: { subscriptionId: sub.id, initiator: "MERCHANT", periodStart, status: "PAID" },
+    orderBy: { attemptNo: "desc" },
+    select: { id: true },
+  });
+  if (paid) {
+    const r = await applyPaidAttempt(sub, paid.id, now);
+    if (r) return r;
+  }
+
   // 1) Незавершённая попытка за этот период — сначала прояснить её исход, без нового списания.
   const pending = await prisma.payment.findFirst({
     where: { subscriptionId: sub.id, initiator: "MERCHANT", periodStart, status: { in: ["PENDING", "UNKNOWN"] } },
@@ -235,7 +252,7 @@ async function charge(sub: Sub, now: Date): Promise<string> {
     log({ subscriptionId: sub.id, error: e instanceof Error ? e.message : String(e) }, "error");
     return setHold(sub, "CHARGE_REJECTED_LOCALLY", "CS_BILLING_LOCAL");
   }
-  if (res.kind === "duplicate") return `duplicate:${res.status}`;
+  if (res.kind === "duplicate") return duplicateResult(sub, res, now);
 
   const o = res.outcome;
   log({ subscriptionId: sub.id, paymentId: res.paymentId, attemptNo, outcome: o.kind, csTransactionId: "requestId" in o ? o.requestId : null });
@@ -251,6 +268,32 @@ async function charge(sub: Sub, now: Date): Promise<string> {
     default: // invalid / auth_error / not_found — наша сторона
       return applyFailure(sub, "config", now, attemptNo, res.paymentId);
   }
+}
+
+// Оплаченная (PAID) MIT-попытка этой подписки, которую не применили: продлеваем только если она за
+// ТЕКУЩИЙ период (periodStart = sub.currentPeriodEnd). applySuccess идемпотентен (условие на
+// currentPeriodEnd): повторный вызов → already_extended, без второго продления и без второго чека.
+// null — платёж не подходит (не PAID, не MERCHANT, чужая подписка или другой период).
+async function applyPaidAttempt(sub: Sub, paymentId: string, now: Date): Promise<string | null> {
+  const p = await prisma.payment.findUnique({
+    where: { id: paymentId },
+    select: { status: true, initiator: true, subscriptionId: true, periodStart: true },
+  });
+  if (!p || p.status !== "PAID" || p.initiator !== "MERCHANT" || p.subscriptionId !== sub.id) return null;
+  if (!p.periodStart || p.periodStart.getTime() !== sub.currentPeriodEnd.getTime()) return null;
+  const r = await applySuccess(sub, paymentId, now);
+  log({ subscriptionId: sub.id, paymentId, recovered: "paid_not_applied", result: r }, "warn");
+  return r;
+}
+
+// Попытка с этим ключом уже есть. Если она оплачена — продлеваем (параллельный запуск успел
+// списать между нашей проверкой и клеймом); иначе её исход прояснит следующий запуск.
+async function duplicateResult(sub: Sub, res: { paymentId: string; status: string }, now: Date): Promise<string> {
+  if (res.status === "PAID") {
+    const r = await applyPaidAttempt(sub, res.paymentId, now);
+    if (r) return r;
+  }
+  return `duplicate:${res.status}`;
 }
 
 // Попытка с неясным исходом: сверка по нашему reference code (Payment.order).
@@ -538,7 +581,7 @@ async function chargeAgency(sub: Sub, now: Date, periodStart: Date): Promise<str
     log({ subscriptionId: sub.id, error: e instanceof Error ? e.message : String(e) }, "error");
     return setHold(sub, "CHARGE_REJECTED_LOCALLY", "CS_BILLING_LOCAL");
   }
-  if (res.kind === "duplicate") return `duplicate:${res.status}`;
+  if (res.kind === "duplicate") return duplicateResult(sub, res, now);
 
   const o = res.outcome;
   log({ subscriptionId: sub.id, paymentId: res.paymentId, attemptNo, seats: t.seats, outcome: o.kind, csTransactionId: "requestId" in o ? o.requestId : null });

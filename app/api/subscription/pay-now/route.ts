@@ -13,6 +13,8 @@ const COOLDOWN_MS = 60_000;
 
 const RESULT: Record<string, { http: number; status: string; message: string }> = {
   charged: { http: 200, status: "paid", message: "Plata a reușit. Abonamentul este din nou activ." },
+  charged_plan_changed: { http: 200, status: "paid", message: "Plata a reușit. Abonamentul este din nou activ." },
+  // В т.ч. когда параллельный запуск уже списал за период (duplicate → продление).
   already_extended: { http: 200, status: "paid", message: "Plata a reușit. Abonamentul este din nou activ." },
 };
 const PENDING = { http: 202, status: "processing", message: "Plata se verifică. Reveniți peste câteva minute." };
