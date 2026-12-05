@@ -6,6 +6,7 @@ import { currentPeriod } from "@/lib/plan-limits";
 import { CAD_CHECK_RETENTION_MONTHS } from "@/lib/cadastru-config";
 import { purgeAuditJournals } from "@/lib/audit-purge";
 import { purgeGeoCache } from "@/lib/geo/cache";
+import { purgeGeoQuota } from "@/lib/geo/quota";
 
 // GET /api/cron/reset-usage — ежедневный сброс истёкших счётчиков использования (Vercel Cron).
 // Периоды у пользователей индивидуальны (откатной месяц от planActivatedAt), поэтому сброс —
@@ -76,8 +77,16 @@ export async function GET(request: Request) {
     console.error("[cron] reset-usage: geo cache purge failed", e instanceof Error ? e.message : e);
   }
 
+  // Суточные счётчики поиска/карты (geo_user_quota): дни старше двух суток. Отдельный try.
+  let purgedQuota = 0;
+  try {
+    purgedQuota = await purgeGeoQuota(now);
+  } catch (e) {
+    console.error("[cron] reset-usage: geo quota purge failed", e instanceof Error ? e.message : e);
+  }
+
   console.log(
-    `[cron] reset-usage: reset ${reset} expired usage counter(s), purged ${purgedChecks} old cadastru check(s), audit ${JSON.stringify(purgedAudit)}, geo cache ${purgedGeo}`,
+    `[cron] reset-usage: reset ${reset} expired usage counter(s), purged ${purgedChecks} old cadastru check(s), audit ${JSON.stringify(purgedAudit)}, geo cache ${purgedGeo}, geo quota ${purgedQuota}`,
   );
-  return NextResponse.json({ ok: true, reset, purgedChecks, purgedAudit, purgedGeo, at: now.toISOString() });
+  return NextResponse.json({ ok: true, reset, purgedChecks, purgedAudit, purgedGeo, purgedQuota, at: now.toISOString() });
 }
