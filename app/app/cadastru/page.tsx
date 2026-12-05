@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useDemo } from "@/app/contexts/DemoContext";
 import { DEMO_CADASTRU_RESULT } from "@/lib/demo-data";
+import { AddressSearch } from "./AddressSearch";
 import { GeoBlocks } from "./GeoBlocks";
 import {
   CAD_ERROR_TEXT,
@@ -569,6 +570,15 @@ export default function CadastruPage() {
                   <div key={h}>{h}</div>
                 ))}
               </div>
+              {/* Поиск по адресу → номер участка. Только подставляет номер в поле, проверку не запускает. */}
+              {!ENABLE_ADDRESS_SEARCH && (
+                <AddressSearch
+                  onPick={(cad) => {
+                    setQuery(cad);
+                    requestAnimationFrame(() => document.getElementById("search-input")?.focus());
+                  }}
+                />
+              )}
             </div>
 
             {trace && <Trace steps={trace} />}
