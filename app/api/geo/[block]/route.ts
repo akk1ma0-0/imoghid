@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/transaction-auth";
 import { isDemoRequest } from "@/lib/demo-guard";
 import { cadKeys } from "@/lib/geo/cad-key";
 import { isGeoBlock } from "@/lib/geo/blocks-meta";
+import { isBlockEnabled } from "@/lib/geo/enabled-blocks";
 import { hasRecentCheck, userRateOk } from "@/lib/geo/access";
 import { runGeoBlock } from "@/lib/geo/run";
 import "@/lib/geo/handlers";
@@ -20,6 +21,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ bloc
   if ("response" in sess) return sess.response;
   const { block } = await params;
   if (!isGeoBlock(block)) return NextResponse.json({ error: "Bloc necunoscut." }, { status: 404 });
+  // Отключённый блок: 404 до проверок доступа — ни БД, ни порталов.
+  if (!isBlockEnabled(block)) return NextResponse.json({ error: "Bloc dezactivat." }, { status: 404 });
 
   const consultedAt = new Date().toISOString();
   if (await isDemoRequest()) {

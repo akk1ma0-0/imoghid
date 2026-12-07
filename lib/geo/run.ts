@@ -5,6 +5,7 @@ import type { CadKeys } from "@/lib/geo/cad-key";
 import type { CachedOutcome } from "@/lib/geo/cache";
 import type { GeoBlockId } from "@/lib/geo/blocks-meta";
 import { getParcel, type Parcel } from "@/lib/geo/parcel";
+import { isBlockEnabled } from "@/lib/geo/enabled-blocks";
 
 export type BlockCtx = { keys: CadKeys; parcel: Parcel; parcelDate: string | null };
 export type BlockHandler = (ctx: BlockCtx) => Promise<CachedOutcome<unknown>>;
@@ -30,6 +31,8 @@ export async function runGeoBlock(
   getParcelImpl: typeof getParcel = getParcel,
 ): Promise<{ res: GeoApiResponse; log: RunLog }> {
   const now = new Date();
+  // Отключённый блок (lib/geo/enabled-blocks.ts) — без участка, обработчика и запросов к порталам.
+  if (!isBlockEnabled(block)) return { res: { block, status: "unavailable", sourceDate: null, consultedAt: now.toISOString() }, log: { cache: "-", reason: "not_enabled" } };
   const handler = HANDLERS[block];
   if (!handler) return { res: { block, status: "unavailable", sourceDate: null, consultedAt: now.toISOString() }, log: { cache: "-", reason: "no_handler" } };
   try {

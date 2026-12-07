@@ -117,19 +117,21 @@ describe("гео-ядро (БД)", { skip: !enabled && "DB_TESTS!=1" }, () => {
 
   it("участка нет в слое → no_data (notFound), обработчик блока не вызывается", async () => {
     let called = 0;
-    run.HANDLERS.sol = async () => {
+    const saved = run.HANDLERS.zonare;
+    run.HANDLERS.zonare = async () => {
       called++;
       return { status: "ok", cache: "miss", fetchedAt: new Date() };
     };
     const keys = { parcelKey: "01004210105" } as CadKeys;
-    const { res } = await run.runGeoBlock("sol", keys, async () => ({ status: "no_data", cache: "miss", fetchedAt: new Date() }));
+    const { res } = await run.runGeoBlock("zonare", keys, async () => ({ status: "no_data", cache: "miss", fetchedAt: new Date() }));
     assert.equal(res.status, "no_data");
     assert.equal(res.notFound, true);
     assert.equal(called, 0);
-    const { res: r2 } = await run.runGeoBlock("sol", keys, async () => {
+    const { res: r2 } = await run.runGeoBlock("zonare", keys, async () => {
       throw new Error("db down");
     });
     assert.equal(r2.status, "unavailable");
-    delete run.HANDLERS.sol;
+    if (saved) run.HANDLERS.zonare = saved;
+    else delete run.HANDLERS.zonare;
   });
 });

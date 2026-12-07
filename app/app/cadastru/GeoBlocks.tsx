@@ -17,6 +17,7 @@ import type { RiscuriData } from "@/lib/geo/riscuri";
 import type { SolData } from "@/lib/geo/sol";
 import type { ZonareData } from "@/lib/geo/zonare";
 import { formatCadKey } from "@/lib/geo/format";
+import { displayedBlocks } from "@/lib/geo/enabled-blocks";
 import { buildingRows, lei, utilityRows } from "@/lib/geo/building-rows";
 
 // Гео-блоки под результатом RBI: открытые данные (geodata.gov.md, gislocal.md, soluri.gov.md).
@@ -35,8 +36,9 @@ type ApiRes = {
 
 type Loaded = { kind: "loading" } | { kind: "done"; res: ApiRes } | { kind: "error"; text: string };
 
-// Порядок блоков на экране. «Apartamente» — кнопка внутри «Evaluare fiscală».
-const ORDER: GeoBlockId[] = ["evaluare", "constructii", "zonare", "planuri", "riscuri", "sol"];
+// Порядок блоков на экране — только включённые (lib/geo/enabled-blocks.ts). «Apartamente» — кнопка
+// внутри «Evaluare fiscală».
+const ORDER: GeoBlockId[] = displayedBlocks();
 
 const NO_DATA_TEXT: Partial<Record<GeoBlockId, string>> = {
   evaluare: "Nu sunt date de evaluare pentru acest teren.",
