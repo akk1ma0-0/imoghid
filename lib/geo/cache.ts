@@ -5,6 +5,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { timed } from "@/lib/geo/timing";
 
 export type GeoStatus = "ok" | "no_data" | "unavailable";
 
@@ -24,7 +25,7 @@ export const NO_DATA_TTL_DAYS = 1;
 export const GEO_CACHE_PURGE_AFTER_DAYS = 7;
 
 export async function readCache<T>(block: string, key: string, now: Date = new Date()): Promise<CachedOutcome<T> | null> {
-  const row = await prisma.geoCache.findUnique({ where: { block_key: { block, key } } });
+  const row = await timed("cacheRead", () => prisma.geoCache.findUnique({ where: { block_key: { block, key } } }));
   if (!row || row.expiresAt <= now) return null;
   return {
     status: row.status === "ok" ? "ok" : "no_data",
@@ -46,7 +47,7 @@ export async function writeCache<T>(block: string, key: string, out: Outcome<T>,
     fetchedAt: now,
     expiresAt: new Date(now.getTime() + days * DAY),
   };
-  await prisma.geoCache.upsert({ where: { block_key: { block, key } }, create: { block, key, ...data }, update: data });
+  await timed("cacheWrite", () => prisma.geoCache.upsert({ where: { block_key: { block, key } }, create: { block, key, ...data }, update: data }));
 }
 
 // Кэш-хит — без запроса наружу; промах — fetcher и запись (кроме unavailable).

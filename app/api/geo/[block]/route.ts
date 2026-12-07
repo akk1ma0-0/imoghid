@@ -6,7 +6,8 @@ import { cadKeys } from "@/lib/geo/cad-key";
 import { isGeoBlock } from "@/lib/geo/blocks-meta";
 import { isBlockEnabled } from "@/lib/geo/enabled-blocks";
 import { hasRecentCheck, userRateOk } from "@/lib/geo/access";
-import { runGeoBlock } from "@/lib/geo/run";
+import { geoLogLine, runGeoBlock } from "@/lib/geo/run";
+import { newTiming, serverTiming, summarize, withTiming } from "@/lib/geo/timing";
 import "@/lib/geo/handlers";
 
 // GET /api/geo/<block>?cad=<număr cadastral> — гео-блок «Verificare imobil» (открытые данные).
@@ -39,9 +40,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ bloc
     return NextResponse.json({ error: "Prea multe cereri. Încercați peste câteva minute." }, { status: 429 });
   }
 
-  const started = Date.now();
-  const { res, log } = await runGeoBlock(block, keys);
-  // Лог без персональных данных: только сектор (7 цифр), блок, статус, кэш, время.
-  console.info(JSON.stringify({ evt: "geo", block, sector: keys.sector, status: res.status, cache: log.cache, reason: log.reason, ms: Date.now() - started }));
-  return NextResponse.json(res);
+  const started = performance.now();
+  const timing = newTiming();
+  const { res, log } = await withTiming(timing, () => runGeoBlock(block, keys));
+  const t = summarize(timing, performance.now() - started);
+  // Лог без персональных данных: муниципалитет (uat, 4 цифры), блок, статус, кэш, фазы — только числа.
+  console.info(JSON.stringify(geoLogLine(block, keys, res, log, t)));
+  return NextResponse.json(res, { headers: { "Server-Timing": serverTiming(t) } });
 }

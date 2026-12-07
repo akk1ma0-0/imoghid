@@ -6,6 +6,7 @@ import type { CachedOutcome } from "@/lib/geo/cache";
 import type { GeoBlockId } from "@/lib/geo/blocks-meta";
 import { getParcel, type Parcel } from "@/lib/geo/parcel";
 import { isBlockEnabled } from "@/lib/geo/enabled-blocks";
+import { setParcelMs, type TimingSummary } from "@/lib/geo/timing";
 
 export type BlockCtx = { keys: CadKeys; parcel: Parcel; parcelDate: string | null };
 export type BlockHandler = (ctx: BlockCtx) => Promise<CachedOutcome<unknown>>;
@@ -36,7 +37,9 @@ export async function runGeoBlock(
   const handler = HANDLERS[block];
   if (!handler) return { res: { block, status: "unavailable", sourceDate: null, consultedAt: now.toISOString() }, log: { cache: "-", reason: "no_handler" } };
   try {
+    const tp = performance.now();
     const p = await getParcelImpl(keys.parcelKey);
+    setParcelMs(performance.now() - tp);
     if (p.status !== "ok" || !p.data) {
       return {
         res: { block, status: p.status === "no_data" ? "no_data" : "unavailable", notFound: p.status === "no_data", sourceDate: null, consultedAt: p.fetchedAt.toISOString() },
@@ -57,4 +60,10 @@ export async function runGeoBlock(
   } catch {
     return { res: { block, status: "unavailable", sourceDate: null, consultedAt: now.toISOString() }, log: { cache: "-", reason: "exception" } };
   }
+}
+
+// Строка лога гео-запроса: блок, муниципалитет (uat — первые 4 цифры номера, не сам номер),
+// статус, кэш, причина и тайминги по фазам. Ни номера участка, ни данных пользователя.
+export function geoLogLine(block: GeoBlockId, keys: Pick<CadKeys, "uat">, res: Pick<GeoApiResponse, "status">, log: RunLog, t: TimingSummary) {
+  return { evt: "geo", block, uat: keys.uat, status: res.status, cache: log.cache, reason: log.reason, ms: t.total, t };
 }

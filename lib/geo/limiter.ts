@@ -3,6 +3,7 @@
 // После сброса соединения хост блокируется (бэкофф), и запросы к нему не уходят вовсе.
 
 import { prisma } from "@/lib/prisma";
+import { timed } from "@/lib/geo/timing";
 
 export type GeoHost = "gislocal.md" | "geodata.gov.md" | "soluri.gov.md";
 
@@ -18,6 +19,10 @@ export const MAX_SLOT_WAIT_MS = 8000;
 export type SlotResult = { ok: true; waitMs: number } | { ok: false; reason: "blocked" | "busy" };
 
 export async function reserveSlot(host: GeoHost, maxWaitMs = MAX_SLOT_WAIT_MS): Promise<SlotResult> {
+  return timed("slotDb", () => reserveSlotDb(host, maxWaitMs));
+}
+
+async function reserveSlotDb(host: GeoHost, maxWaitMs: number): Promise<SlotResult> {
   const secs = HOST_SPACING_MS[host] / 1000;
   await prisma.$executeRaw`INSERT INTO "geo_host_state" ("host", "nextSlotAt") VALUES (${host}, now()) ON CONFLICT ("host") DO NOTHING`;
   const rows = await prisma.$queryRaw<{ waitms: number }[]>`

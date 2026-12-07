@@ -6,6 +6,7 @@ import { rootCertificates } from "node:tls";
 
 import { RAPIDSSL_TLS_RSA_CA_G1 } from "@/lib/geo/certs";
 import { blockHost, reserveSlot, type GeoHost } from "@/lib/geo/limiter";
+import { addExt, addPhase } from "@/lib/geo/timing";
 
 export const GEO_TIMEOUT_MS = 10_000;
 const UA = "ImoGhid/1.0 (+https://imoghid.md)";
@@ -63,7 +64,12 @@ export async function geoFetch(url: string, deps: GeoFetchDeps = {}): Promise<Ge
   if (!host) throw new Error("geoFetch: host not allowed");
   const slot = await (deps.reserve ?? reserveSlot)(host);
   if (!slot.ok) return { ok: false, kind: slot.reason };
-  if (slot.waitMs > 0) await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(slot.waitMs);
+  if (slot.waitMs > 0) {
+    const w0 = performance.now();
+    await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(slot.waitMs);
+    addPhase("slotWait", performance.now() - w0);
+  }
+  const t0 = performance.now();
   try {
     const transport = deps.fetchImpl ?? (host === "gislocal.md" ? gislocalFetch : fetch);
     const res = await transport(url, {
@@ -72,9 +78,11 @@ export async function geoFetch(url: string, deps: GeoFetchDeps = {}): Promise<Ge
       cache: "no-store",
     });
     const text = await res.text();
+    addExt({ host, ms: performance.now() - t0, status: res.status, kb: text.length / 1024 });
     if (!res.ok) return { ok: false, kind: "http", status: res.status };
     return { ok: true, text, status: res.status };
   } catch (e) {
+    addExt({ host, ms: performance.now() - t0, status: 0, kb: 0 });
     const kind = classifyError(e);
     if (kind === "reset" || kind === "refused") await (deps.block ?? blockHost)(host).catch(() => {});
     return { ok: false, kind };
