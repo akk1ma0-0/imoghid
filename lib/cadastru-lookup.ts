@@ -39,14 +39,45 @@ type LogCode = CadErrorCode | "OK" | "PICKER" | "BLOCKED" | "DEMO" | "RELEASE_FA
 // WSSEC / UNAUTHORIZED — сломана наша конфигурация (сертификат, токен): error + маркер алерта.
 const ALERT_CODES: ReadonlySet<LogCode> = new Set(["WSSEC", "UNAUTHORIZED", "RELEASE_FAILED", "AUDIT_FAILED"]);
 
-function logLookup(requestId: string, code: LogCode, ms: number) {
+function logLookup(requestId: string, code: LogCode, ms: number, t?: LookupTimingSummary) {
   if (ALERT_CODES.has(code)) {
     console.error(JSON.stringify({ evt: "cadastru_lookup", requestId, code, ms, alert: "CADASTRU_CONNECTOR" }));
     return;
   }
-  const line = JSON.stringify({ evt: "cadastru_lookup", requestId, code, ms });
+  const line = JSON.stringify({ evt: "cadastru_lookup", requestId, code, ms, ...(t ? { t } : {}) });
   if (code === "OK" || code === "PICKER" || code === "DEMO") console.info(line);
   else console.warn(line);
+}
+
+// Фазы проверки RBI на нашей стороне (только числа): резерв лимита (БД), коннектор целиком (VPS +
+// MConnect + повторы), каждая попытка, паузы между повторами, запись журнала, возврат резерва.
+// Разделить VPS и MConnect без изменений на VPS нельзя — это одна «попытка».
+export type LookupTiming = { usage: number; connector: number; attempts: number[]; pauses: number; audit: number; release: number; total: number };
+export type LookupTimingSummary = LookupTiming;
+
+export function newLookupTiming(): LookupTiming {
+  return { usage: 0, connector: 0, attempts: [], pauses: 0, audit: 0, release: 0, total: 0 };
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+export function summarizeLookupTiming(t: LookupTiming): LookupTimingSummary {
+  return { usage: r1(t.usage), connector: r1(t.connector), attempts: t.attempts.map(r1), pauses: r1(t.pauses), audit: r1(t.audit), release: r1(t.release), total: r1(t.total) };
+}
+
+// Server-Timing для /api/cadastru/lookup: «total;dur=…, usage;dur=…, connector;dur=…, attempt1;dur=…».
+export function lookupServerTiming(t: LookupTiming): string {
+  const s = summarizeLookupTiming(t);
+  const parts: [string, number][] = [
+    ["total", s.total],
+    ["usage", s.usage],
+    ["connector", s.connector],
+    ...s.attempts.map((ms, i) => [`attempt${i + 1}`, ms] as [string, number]),
+    ["pause", s.pauses],
+    ["audit", s.audit],
+    ["release", s.release],
+  ];
+  return parts.map(([k, v]) => `${k};dur=${v}`).join(", ");
 }
 
 export type CadastruCheckRow = {
@@ -78,10 +109,16 @@ export async function runCadastruLookup(args: {
   isDemo: boolean;
   addressSearch?: boolean; // переопределение ENABLE_ADDRESS_SEARCH (тесты)
   recordCheck?: (row: CadastruCheckRow) => Promise<void>; // запись журнала (тесты подменяют)
+  timing?: LookupTiming; // заполняется фазами (роут отдаёт их в Server-Timing)
 }): Promise<CadastruOutcome> {
   const requestId = randomUUID();
   const started = Date.now();
-  const done = (code: LogCode) => logLookup(requestId, code, Date.now() - started);
+  const t = args.timing ?? newLookupTiming();
+  const p0 = performance.now();
+  const done = (code: LogCode) => {
+    t.total = performance.now() - p0;
+    logLookup(requestId, code, Date.now() - started, summarizeLookupTiming(t));
+  };
 
   // 1) Резолв без сети.
   const resolved = resolveCadastruQuery(args.query, { addressSearch: args.addressSearch });
@@ -111,7 +148,9 @@ export async function runCadastruLookup(args: {
   }
 
   // 2) Резерв.
+  const u0 = performance.now();
   const reserved = await reserveUsage(args.userId, "CADASTRU_CHECK");
+  t.usage = performance.now() - u0;
   if (!reserved.ok) {
     done("BLOCKED");
     return { kind: "blocked", usage: reserved };
@@ -120,7 +159,13 @@ export async function runCadastruLookup(args: {
   // 3) Вызов; 4) возврат резерва при любой неудаче — в finally (в т.ч. при исключении).
   let success = false;
   try {
-    const result = await lookupCadastru(resolved.cad, requestId);
+    const c0 = performance.now();
+    const result = await lookupCadastru(resolved.cad, requestId, {
+      onAttempt: (a) => t.attempts.push(a.ms),
+      onPause: (ms) => (t.pauses += ms),
+    });
+    t.connector = performance.now() - c0;
+    const j0 = performance.now();
     try {
       await (args.recordCheck ?? writeCadastruCheck)({
         requestId,
@@ -134,6 +179,7 @@ export async function runCadastruLookup(args: {
     } catch {
       logLookup(requestId, "AUDIT_FAILED", Date.now() - started);
     }
+    t.audit = performance.now() - j0;
     if (!result.ok) {
       done(result.code);
       return errorOutcome(result.code);
@@ -150,7 +196,9 @@ export async function runCadastruLookup(args: {
   } finally {
     if (!success) {
       try {
+        const rl0 = performance.now();
         await releaseUsage(reserved.reservation);
+        t.release = performance.now() - rl0;
       } catch {
         // Не удалось вернуть резерв — ответ пользователю не ломаем, но сигналим громко.
         logLookup(requestId, "RELEASE_FAILED", Date.now() - started);

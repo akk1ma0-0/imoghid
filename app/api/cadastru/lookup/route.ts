@@ -4,7 +4,7 @@ import { requireSession } from "@/lib/transaction-auth";
 import { isDemoRequest } from "@/lib/demo-guard";
 import { usageBlockResponse } from "@/lib/usage";
 import { CAD_ERROR_STATUS, CAD_PUBLIC_CODE } from "@/lib/cadastru-config";
-import { runCadastruLookup } from "@/lib/cadastru-lookup";
+import { lookupServerTiming, newLookupTiming, runCadastruLookup } from "@/lib/cadastru-lookup";
 
 // POST /api/cadastru/lookup { query }
 //   200 { status: "record", source: "live" | "mock" | "demo", … } | { status: "picker", … }
@@ -29,12 +29,20 @@ export async function POST(request: Request) {
   }
   const query = typeof body.query === "string" ? body.query : "";
 
+  // Фазы проверки (только числа) → Server-Timing; в браузере видны в DevTools / Resource Timing.
+  const timing = newLookupTiming();
   const outcome = await runCadastruLookup({
     userId: sess.userId,
     query,
     isDemo: await isDemoRequest(),
+    timing,
   });
+  const res = respond(outcome);
+  res.headers.set("Server-Timing", lookupServerTiming(timing));
+  return res;
+}
 
+function respond(outcome: Awaited<ReturnType<typeof runCadastruLookup>>): Response {
   switch (outcome.kind) {
     case "record":
       return NextResponse.json({

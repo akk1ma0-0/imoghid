@@ -252,6 +252,9 @@ export type LookupOpts = {
   now?: () => number;
   pausesMs?: readonly number[];
   budgetMs?: number;
+  // Замеры (только числа): длительность каждой попытки коннектора и пауз между повторами.
+  onAttempt?: (a: { attempt: number; ms: number; ok: boolean }) => void;
+  onPause?: (ms: number) => void;
 };
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -279,7 +282,9 @@ export async function lookupCadastru(
       attempt++;
       const timeout = connectorTimeoutMs();
       const rid = attempt === 1 ? requestId : `${requestId}-${attempt}`;
+      const a0 = performance.now();
       const r = await fetchRealEstate(cad, rid, timeout);
+      opts.onAttempt?.({ attempt, ms: performance.now() - a0, ok: r.ok });
       if (r.ok) {
         return { ok: true, cadastralNo: cad, record: mapRealEstate(r.data), source: r.source, attempts: attempt };
       }
@@ -287,7 +292,9 @@ export async function lookupCadastru(
       if (!r.retryable || pause === undefined || now() - started + pause + timeout > budget) {
         return { ok: false, code: r.code, attempts: attempt };
       }
+      const p0 = performance.now();
       await sleep(pause);
+      opts.onPause?.(performance.now() - p0);
     }
   } catch {
     // Неожиданное исключение (например, в маппинге) — не глотаем молча, а типизируем.
