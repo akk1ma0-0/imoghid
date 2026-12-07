@@ -26,6 +26,12 @@ describe("номер → ключи слоёв", () => {
     assert.equal(k.sector, "0100109");
     assert.equal(k.uat, "0100");
   });
+  it("квартира, участок без ведущего нуля: 0100110.477.05.040", () => {
+    const k = cadKeys("0100110.477.05.040")!;
+    assert.equal(k.parcelKey, "01001100477");
+    assert.equal(k.buildingKey, "01001100477.05");
+    assert.equal(k.unitKey, "01001100477.05.040");
+  });
   it("без участка или мусор → null", () => {
     for (const s of ["0100421", "", "abc", "0100421.0105'; DROP", "01004210105"]) assert.equal(cadKeys(s), null, s);
   });

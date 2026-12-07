@@ -7,11 +7,12 @@
 // Масштаб: слои отвечают на GetFeatureInfo только на очень крупном масштабе (≈1:150). BBOX ±2 м
 // при 101×101 px — работает; ±5 м при 11 px — пустой ответ (проверено 04.12.2026).
 
-import { belongsToParcel, wmsBbox, type EN } from "@/lib/geo/cad-key";
+import { belongsToParcel, wmsBbox, type CadKeys, type EN } from "@/lib/geo/cad-key";
 import { cached, type CachedOutcome, type Outcome } from "@/lib/geo/cache";
 import { geoFetch, parseJson, type GeoFetchDeps } from "@/lib/geo/http";
 import { htmlToLines } from "@/lib/geo/sanitize";
 import { HANDLERS, type BlockCtx } from "@/lib/geo/run";
+import type { Constructie } from "@/lib/geo/constructii";
 
 export const CONTESTARE_WMS = "https://geodata.gov.md/geoserver/contestare/wms";
 export const CONTESTARE_LAYERS = [
@@ -55,9 +56,11 @@ export type EvalBuilding = {
 
 export type EvalUnit = { cad: string; tip: string | null; suprafata: number | null; etaj: string | null; valoare: number | null };
 
-export type EvaluareData = { parcel: EvalParcel | null; buildings: EvalBuilding[]; unitsCount: number };
+// Адресат запроса (если в номере есть здание): найдено ли это здание в данных оценки и введённая квартира.
+export type EvalTarget = { buildingCad: string; unitCad: string | null; buildingFound: boolean };
+export type EvaluareData = { parcel: EvalParcel | null; buildings: EvalBuilding[]; unitsCount: number; target?: EvalTarget; unit?: EvalUnit | null };
 export type ApartamenteData = { units: EvalUnit[] };
-type Stored = { evaluare: EvaluareData; apartamente: ApartamenteData };
+export type Stored = { evaluare: EvaluareData; apartamente: ApartamenteData };
 
 // ── Разбор HTML ──
 
@@ -283,25 +286,65 @@ async function largestBuildingPoint(ctx: BlockCtx, deps: GeoFetchDeps): Promise<
   return list[0]?.point ?? null;
 }
 
+// Ключ кэша: участок или «участок|здание», если в номере есть здание (07.12.2026: GetFeatureInfo в точке
+// участка возвращал другое здание участка — разные здания одного участка не должны затирать друг друга).
+export function evalCacheKey(parcelKey: string, buildingKey: string | null): string {
+  return buildingKey ? `${parcelKey}|${buildingKey.slice(parcelKey.length + 1)}` : parcelKey;
+}
+
+// Точка внутри контура здания из cladiri (или null, если здания нет / нет контура).
+export function buildingPointOf(list: readonly Constructie[] | undefined, buildingKey: string): EN | null {
+  return list?.find((b) => b.cad === buildingKey)?.point ?? null;
+}
+
+// Адресат — после кэша: одна запись на здание обслуживает любую квартиру в нём.
+export function withTarget(s: Stored, keys: CadKeys): EvaluareData {
+  if (!keys.buildingKey) return s.evaluare;
+  return {
+    ...s.evaluare,
+    target: { buildingCad: keys.buildingKey, unitCad: keys.unitKey, buildingFound: s.evaluare.buildings.some((b) => b.cad === keys.buildingKey) },
+    unit: keys.unitKey ? s.apartamente.units.find((u) => u.cad === keys.unitKey) ?? null : null,
+  };
+}
+
+// Номер со зданием: запрос в точке ЭТОГО здания (cladiri, кэш 30 дней). Здания нет в cladiri или в
+// ответе оценки → прежний путь по участку (интерфейс предупредит, что показаны другие постройки).
 export async function getEvaluare(ctx: BlockCtx, deps: GeoFetchDeps = {}): Promise<CachedOutcome<Stored>> {
-  return cached<Stored>("evaluare", ctx.parcel.key, EVALUARE_TTL_DAYS, async () => {
-    const r = await geoFetch(gfiUrl(CONTESTARE_WMS, CONTESTARE_LAYERS, ctx.parcel.point), deps);
-    if (!r.ok) return { status: "unavailable", reason: `eval_${r.kind}` };
-    const first = parseEvaluare(r.text, ctx.parcel.key);
-    if (first.status === "unavailable" || (first.data?.evaluare.buildings.length ?? 0) > 0) return first;
-    // Точка участка не попала ни в одно строение (а в HTML участка строений нет): один доп. запрос
-    // в точке самого большого строения участка (контуры — из блока «Construcții»).
-    const point = await largestBuildingPoint(ctx, deps);
-    if (!point) return first;
-    const r2 = await geoFetch(gfiUrl(CONTESTARE_WMS, CONTESTARE_LAYERS, point), deps);
-    if (!r2.ok) return first.status === "ok" ? first : { status: "unavailable", reason: `eval2_${r2.kind}` };
-    return parseEvaluare(mergeFeatureCollections(r.text, r2.text), ctx.parcel.key);
+  const bKey = ctx.keys.buildingKey;
+  return cached<Stored>("evaluare", evalCacheKey(ctx.parcel.key, bKey), EVALUARE_TTL_DAYS, async () => {
+    if (bKey) {
+      const { getConstructii } = await import("@/lib/geo/constructii");
+      const c = await getConstructii(ctx, deps);
+      const p = buildingPointOf(c.status === "ok" ? c.data?.buildings : undefined, bKey);
+      if (p) {
+        const rb = await geoFetch(gfiUrl(CONTESTARE_WMS, CONTESTARE_LAYERS, p), deps);
+        if (!rb.ok) return { status: "unavailable", reason: `evalb_${rb.kind}` };
+        const ob = parseEvaluare(rb.text, ctx.parcel.key);
+        if (ob.status === "unavailable" || ob.data?.evaluare.buildings.some((b) => b.cad === bKey)) return ob;
+      }
+    }
+    return evaluareByParcel(ctx, deps);
   });
+}
+
+// Прежний путь: точка участка, при отсутствии строений — одна попытка в точке самого большого строения.
+async function evaluareByParcel(ctx: BlockCtx, deps: GeoFetchDeps): Promise<Outcome<Stored>> {
+  const r = await geoFetch(gfiUrl(CONTESTARE_WMS, CONTESTARE_LAYERS, ctx.parcel.point), deps);
+  if (!r.ok) return { status: "unavailable", reason: `eval_${r.kind}` };
+  const first = parseEvaluare(r.text, ctx.parcel.key);
+  if (first.status === "unavailable" || (first.data?.evaluare.buildings.length ?? 0) > 0) return first;
+  // Точка участка не попала ни в одно строение (а в HTML участка строений нет): один доп. запрос
+  // в точке самого большого строения участка (контуры — из блока «Construcții»).
+  const point = await largestBuildingPoint(ctx, deps);
+  if (!point) return first;
+  const r2 = await geoFetch(gfiUrl(CONTESTARE_WMS, CONTESTARE_LAYERS, point), deps);
+  if (!r2.ok) return first.status === "ok" ? first : { status: "unavailable", reason: `eval2_${r2.kind}` };
+  return parseEvaluare(mergeFeatureCollections(r.text, r2.text), ctx.parcel.key);
 }
 
 HANDLERS.evaluare = async (ctx) => {
   const o = await getEvaluare(ctx);
-  return { ...o, data: o.data?.evaluare };
+  return { ...o, data: o.data && withTarget(o.data, ctx.keys) };
 };
 HANDLERS.apartamente = async (ctx) => {
   const o = await getEvaluare(ctx);

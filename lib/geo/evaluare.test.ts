@@ -3,7 +3,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { normLabel, parseEvaluare, parseNumber, gfiUrl, CONTESTARE_LAYERS } from "@/lib/geo/evaluare";
+import { cadKeys } from "@/lib/geo/cad-key";
+import type { Constructie } from "@/lib/geo/constructii";
+import {
+  buildingPointOf,
+  evalCacheKey,
+  normLabel,
+  parseEvaluare,
+  parseNumber,
+  gfiUrl,
+  withTarget,
+  CONTESTARE_LAYERS,
+  type Stored,
+} from "@/lib/geo/evaluare";
 
 const fx = (name: string) => readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), "utf8");
 
@@ -118,5 +130,56 @@ describe("вид номера", () => {
     assert.equal(formatCadKey("01004210105"), "0100421.0105");
     assert.equal(formatCadKey("01001030116.01.001"), "0100103.0116.01.001");
     assert.equal(formatCadKey("abc"), "abc");
+  });
+});
+
+// 07.12.2026: номер 0100110.477.05.040 — GetFeatureInfo в точке участка попадал в здание .13.
+// Фикстура — урезанный ответ в точке здания .05 (только публичные поля слоя).
+describe("здание из номера (0100110.477.05.040)", () => {
+  const keys = cadKeys("0100110.477.05.040")!;
+  const stored = () => parseEvaluare(fx("contestare-decebal99d-05.json"), keys.parcelKey).data as Stored;
+
+  it("ответ в точке здания .05: блок S1, квартиры здания, участок неоценён", () => {
+    const o = parseEvaluare(fx("contestare-decebal99d-05.json"), "01001100477");
+    assert.equal(o.status, "ok");
+    const ev = o.data!.evaluare;
+    assert.deepEqual(ev.buildings.map((b) => [b.cad, b.isBlock, b.unitsCount]), [["01001100477.05", true, 4]]);
+    assert.equal(ev.buildings[0].an, "2021");
+    assert.equal(ev.parcel?.neevaluat, true);
+    assert.equal(o.sourceDate, "05.12.2026");
+  });
+
+  it("ключ кэша: участок|здание; без здания — участок", () => {
+    assert.equal(evalCacheKey("01001100477", "01001100477.05"), "01001100477|05");
+    assert.equal(evalCacheKey("01001100477", "01001100477.13"), "01001100477|13");
+    assert.equal(evalCacheKey("01001100477", null), "01001100477");
+  });
+
+  it("точка здания из cladiri: найдено → его точка; нет здания или контура → null", () => {
+    const list: Constructie[] = [
+      { cad: "01001100477.05", nr: "05", aria: "772 m2", areaM2: 772, point: [234979.84, 206052.78] },
+      { cad: "01001100477.13", nr: "13", aria: "5132 m2", areaM2: 5132, point: [235040.34, 206083.04] },
+      { cad: "01001100477.14", nr: "14", aria: "14 m2", areaM2: 14, point: null },
+    ];
+    assert.deepEqual(buildingPointOf(list, "01001100477.05"), [234979.84, 206052.78]);
+    assert.equal(buildingPointOf(list, "01001100477.99"), null);
+    assert.equal(buildingPointOf(list, "01001100477.14"), null);
+    assert.equal(buildingPointOf(undefined, "01001100477.05"), null);
+  });
+
+  it("адресат: квартира .040 найдена с площадью, этажом и оценкой", () => {
+    const d = withTarget(stored(), keys);
+    assert.deepEqual(d.target, { buildingCad: "01001100477.05", unitCad: "01001100477.05.040", buildingFound: true });
+    assert.deepEqual(d.unit, { cad: "01001100477.05.040", tip: "Apartament", suprafata: 89.8, etaj: "7", valoare: 1582659 });
+  });
+
+  it("адресат: квартиры нет → unit null; другое здание → buildingFound false; без здания — без адресата", () => {
+    assert.equal(withTarget(stored(), cadKeys("0100110.477.05.999")!).unit, null);
+    const other = withTarget(stored(), cadKeys("0100110.477.13")!);
+    assert.equal(other.target?.buildingFound, false);
+    assert.equal(other.unit, null); // номер здания без квартиры
+    const parcelOnly = withTarget(stored(), cadKeys("0100110.477")!);
+    assert.equal(parcelOnly.target, undefined);
+    assert.equal(parcelOnly.unit, undefined);
   });
 });

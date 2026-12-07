@@ -17,6 +17,7 @@ import type { RiscuriData } from "@/lib/geo/riscuri";
 import type { SolData } from "@/lib/geo/sol";
 import type { ZonareData } from "@/lib/geo/zonare";
 import { formatCadKey } from "@/lib/geo/format";
+import { EVAL_SCOPE_TEXTS, evalScope, isTargetBuilding, otherBuildingText, targetFirst } from "@/lib/geo/eval-scope";
 import { displayedBlocks, prefetchBlocks } from "@/lib/geo/enabled-blocks";
 import { GeoPrefetchStore, IDLE, type BlockState } from "@/lib/geo/prefetch-client";
 import { buildingRows, lei, utilityRows } from "@/lib/geo/building-rows";
@@ -87,12 +88,16 @@ function Sub({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+function Note({ children }: { children: ReactNode }) {
+  return <div style={{ fontSize: 12.5, color: "var(--ink3)", margin: "4px 0 6px" }}>{children}</div>;
+}
+
 function BuildingView({ b }: { b: EvalBuilding }) {
   if (b.neevaluat) return <div style={{ fontSize: 13 }}>Construcția {formatCadKey(b.cad)}: bun imobil neevaluat.</div>;
   return <Rows rows={buildingRows(b)} />;
 }
 
-function Apartments({ cad }: { cad: string }) {
+function Apartments({ cad, highlight }: { cad: string; highlight: string | null }) {
   const [state, setState] = useState<Loaded | null>(null);
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<"nr" | "etaj">("nr");
@@ -101,10 +106,11 @@ function Apartments({ cad }: { cad: string }) {
     const needle = q.trim().toLowerCase();
     const f = needle ? units.filter((u) => formatCadKey(u.cad).toLowerCase().includes(needle) || u.cad.includes(needle)) : units;
     const num = (s: string | null) => (s && /^-?\d+$/.test(s) ? Number(s) : Number.POSITIVE_INFINITY);
-    return [...f].sort((a, b) =>
+    const sorted = [...f].sort((a, b) =>
       sort === "etaj" ? num(a.etaj) - num(b.etaj) || a.cad.localeCompare(b.cad, "en", { numeric: true }) : a.cad.localeCompare(b.cad, "en", { numeric: true }),
     );
-  }, [units, q, sort]);
+    return targetFirst(sorted, highlight); // введённая квартира — первой строкой
+  }, [units, q, sort, highlight]);
 
   if (!state) {
     return (
@@ -144,8 +150,17 @@ function Apartments({ cad }: { cad: string }) {
           </thead>
           <tbody>
             {list.map((u) => (
-              <tr key={u.cad} style={{ borderTop: "1px solid var(--line, #eef0f2)" }}>
-                <td style={{ padding: "5px 8px", whiteSpace: "nowrap" }}>{formatCadKey(u.cad)}</td>
+              <tr
+                key={u.cad}
+                style={{
+                  borderTop: "1px solid var(--line, #eef0f2)",
+                  ...(u.cad === highlight ? { background: "var(--accent-bg, #eef4ff)", fontWeight: 600 } : {}),
+                }}
+              >
+                <td style={{ padding: "5px 8px", whiteSpace: "nowrap" }}>
+                  {formatCadKey(u.cad)}
+                  {u.cad === highlight && <span style={{ color: "var(--ink3)", fontWeight: 400 }}> · {EVAL_SCOPE_TEXTS.highlight}</span>}
+                </td>
                 <td style={{ padding: "5px 8px" }}>{u.suprafata ?? "—"}</td>
                 <td style={{ padding: "5px 8px" }}>{txt(u.etaj)}</td>
                 <td style={{ padding: "5px 8px", textAlign: "right", whiteSpace: "nowrap" }}>{lei(u.valoare)}</td>
@@ -161,8 +176,22 @@ function Apartments({ cad }: { cad: string }) {
 
 function EvaluareView({ data, cad }: { data: EvaluareData; cad: string }) {
   const p = data.parcel;
+  const scope = evalScope(data);
   return (
     <div>
+      {scope.kind === "other_building" && <Note>{otherBuildingText(scope)}</Note>}
+      {data.unit && (
+        <Sub title={`${EVAL_SCOPE_TEXTS.unitTitle} ${formatCadKey(data.unit.cad)}`}>
+          <Rows
+            rows={[
+              [EVAL_SCOPE_TEXTS.unitType, txt(data.unit.tip)],
+              [EVAL_SCOPE_TEXTS.unitArea, data.unit.suprafata ?? "—"],
+              [EVAL_SCOPE_TEXTS.unitFloor, txt(data.unit.etaj)],
+              [EVAL_SCOPE_TEXTS.unitValue, lei(data.unit.valoare)],
+            ]}
+          />
+        </Sub>
+      )}
       {p && (
         <Sub title={`Teren ${formatCadKey(p.cad)}`}>
           {p.neevaluat ? (
@@ -182,12 +211,15 @@ function EvaluareView({ data, cad }: { data: EvaluareData; cad: string }) {
         </Sub>
       )}
       {data.buildings.map((b) => (
-        <Sub key={b.cad} title={`${b.isBlock ? "Bloc locativ" : "Construcția"} ${formatCadKey(b.cad)}`}>
+        <Sub key={b.cad} title={`${isTargetBuilding(scope, b.cad) ? EVAL_SCOPE_TEXTS.wholeBuilding : b.isBlock ? "Bloc locativ" : "Construcția"} ${formatCadKey(b.cad)}`}>
+          {isTargetBuilding(scope, b.cad) && (
+            <Note>{scope.kind === "unit" ? EVAL_SCOPE_TEXTS.wholeBuildingNote : EVAL_SCOPE_TEXTS.unitMissing}</Note>
+          )}
           <BuildingView b={b} />
         </Sub>
       ))}
       {/* Список квартир — только для МКД (блок S1 или «… cu apartamente»). */}
-      {data.unitsCount > 0 && data.buildings.some((b) => b.isBlock || /apartament/i.test(b.tipUtilizare ?? "")) && <Apartments cad={cad} />}
+      {data.unitsCount > 0 && data.buildings.some((b) => b.isBlock || /apartament/i.test(b.tipUtilizare ?? "")) && <Apartments cad={cad} highlight={data.target?.unitCad ?? null} />}
     </div>
   );
 }
