@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useDemo } from "@/app/contexts/DemoContext";
 import { DEMO_CADASTRU_RESULT } from "@/lib/demo-data";
 import { GeoBlocks } from "./GeoBlocks";
+import { onCadastruReset } from "@/lib/cadastru-reset";
 import {
   CAD_ERROR_TEXT,
   CAD_NO_RIGHTS_DATA_TEXT,
@@ -200,7 +201,19 @@ function Trace({ steps }: { steps: TraceStep[] }) {
   );
 }
 
+// Корень страницы: по событию сброса (клик по логотипу на этом экране, lib/cadastru-reset.ts) меняет
+// key экрана — всё состояние поднимается заново, идущие запросы отменяются в очистке эффектов. Без
+// перезагрузки страницы и без запросов к серверу.
 export default function CadastruPage() {
+  const [epoch, setEpoch] = useState(0);
+  useEffect(() => onCadastruReset(() => setEpoch((n) => n + 1)), []);
+  useEffect(() => {
+    if (epoch > 0) document.getElementById("search-input")?.focus();
+  }, [epoch]);
+  return <CadastruScreen key={epoch} />;
+}
+
+function CadastruScreen() {
   const router = useRouter();
   const { isDemoMode } = useDemo();
   const [query, setQuery] = useState("");
@@ -229,6 +242,11 @@ export default function CadastruPage() {
   // именно проверенный номер). null — проверки не было (ручной ввод, OCR, ошибка).
   const [checkedCad, setCheckedCad] = useState<string | null>(null);
   const [ocrRawText, setOcrRawText] = useState<string | null>(null);
+  // Идущая проверка RBI: отменяется новой проверкой и при размонтировании (в т.ч. сброс по логотипу).
+  // Сервер, получивший запрос, доводит его до конца и списывает проверку как обычно — клиент лишь
+  // перестаёт ждать ответ; лимит при сбросе не возвращается.
+  const lookupAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => lookupAbort.current?.abort(), []);
   const [parseWarn, setParseWarn] = useState<string | null>(null);
 
   // Mod Demo — показываем готовую карточку результата (без реального поиска/OCR).
@@ -380,11 +398,16 @@ export default function CadastruPage() {
     }
     setTrace([{ s: "run", title: "Recunosc datele introduse…" }]);
 
+    lookupAbort.current?.abort();
+    const ac = new AbortController();
+    lookupAbort.current = ac;
+
     let data: Record<string, unknown> | null = null;
     let ok = false;
     let status = 0;
     try {
       const r = await fetch("/api/cadastru/lookup", {
+        signal: ac.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: raw }),
@@ -395,8 +418,10 @@ export default function CadastruPage() {
     } catch {
       data = null;
     }
+    if (ac.signal.aborted) return;
 
     await new Promise((res) => setTimeout(res, 450));
+    if (ac.signal.aborted) return;
 
     if (!data) {
       setTrace(null);

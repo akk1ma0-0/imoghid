@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 
 import { logoHref } from "@/lib/brand-links";
+import { requestCadastruReset, shouldResetOnLogoClick } from "@/lib/cadastru-reset";
 import { InfoMenu } from "./InfoMenu";
 import { NotifBell } from "./NotifBell";
 
@@ -37,7 +38,19 @@ export function Topbar() {
 
   return (
     <header className="topbar">
-      <Link href={logoHref("app")} className="logo" aria-label="ImoGhid — Verificare imobil" style={{ textDecoration: "none", color: "inherit" }}>
+      <Link
+        href={logoHref("app")}
+        className="logo"
+        aria-label="ImoGhid — Verificare imobil"
+        style={{ textDecoration: "none", color: "inherit" }}
+        onClick={(e) => {
+          // На самом экране Verificare imobil — сброс экрана вместо навигации на тот же URL.
+          if (!shouldResetOnLogoClick(pathname, e)) return;
+          e.preventDefault();
+          requestCadastruReset();
+          window.scrollTo({ top: 0 });
+        }}
+      >
         <div className="logo-icon">IG</div>
         <div>
           <div className="logo-name">ImoGhid</div>
