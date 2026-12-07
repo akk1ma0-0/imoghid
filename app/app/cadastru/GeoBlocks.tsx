@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import {
   BLOCK_META,
@@ -17,7 +17,8 @@ import type { RiscuriData } from "@/lib/geo/riscuri";
 import type { SolData } from "@/lib/geo/sol";
 import type { ZonareData } from "@/lib/geo/zonare";
 import { formatCadKey } from "@/lib/geo/format";
-import { displayedBlocks } from "@/lib/geo/enabled-blocks";
+import { displayedBlocks, prefetchBlocks } from "@/lib/geo/enabled-blocks";
+import { GeoPrefetchStore, IDLE, type BlockState } from "@/lib/geo/prefetch-client";
 import { buildingRows, lei, utilityRows } from "@/lib/geo/building-rows";
 
 // Гео-блоки под результатом RBI: открытые данные (geodata.gov.md, gislocal.md, soluri.gov.md).
@@ -346,23 +347,29 @@ function renderOk(block: GeoBlockId, data: unknown, cad: string): ReactNode {
   }
 }
 
-function Block({ block, cad, demo }: { block: GeoBlockId; cad: string; demo: boolean }) {
+const noopSubscribe = () => () => {};
+const getIdle = () => IDLE;
+
+// Состояние блока из хранилища предзагрузки (в демо хранилища нет — всегда «idle»).
+function useBlockState(store: GeoPrefetchStore | null, block: GeoBlockId): BlockState {
+  return useSyncExternalStore(store ? store.subscribe : noopSubscribe, store ? () => store.get(block) : getIdle, getIdle);
+}
+
+function Block({ block, cad, demo, store }: { block: GeoBlockId; cad: string; demo: boolean; store: GeoPrefetchStore | null }) {
   const [open, setOpen] = useState(false);
-  const [state, setState] = useState<Loaded | null>(null);
+  const state = useBlockState(store, block);
   const meta = BLOCK_META[block];
 
-  async function toggle() {
+  function toggle() {
     const next = !open;
     setOpen(next);
-    if (next && !state && !demo) {
-      setState({ kind: "loading" });
-      setState(await loadBlock(block, cad));
-    }
+    // Уже идущая предзагрузка подхватывается (без повторного запроса); иначе — одиночный запрос.
+    if (next && store) store.ensure(block);
   }
 
   let body: ReactNode = null;
   if (demo) body = <p style={{ fontSize: 13 }}>{GEO_DEMO_TEXT}</p>;
-  else if (!state || state.kind === "loading") body = <p style={{ fontSize: 13, color: "var(--ink3)" }}>Se încarcă…</p>;
+  else if (state.kind === "idle" || state.kind === "loading") body = <p style={{ fontSize: 13, color: "var(--ink3)" }}>Se încarcă…</p>;
   else if (state.kind === "error") body = <p style={{ fontSize: 13 }}>{state.text}</p>;
   else {
     const r = state.res;
@@ -401,6 +408,21 @@ function Block({ block, cad, demo }: { block: GeoBlockId; cad: string; demo: boo
 }
 
 export function GeoBlocks({ cad, demo = false }: { cad: string; demo?: boolean }) {
+  // Предзагрузка включённых блоков сразу после успешной проверки RBI (компонент монтируется только
+  // тогда). Хранилище создаётся в эффекте — корректно и при двойном запуске эффектов в dev.
+  // Смена номера / уход со страницы / сброс по логотипу → abort().
+  const [store, setStore] = useState<GeoPrefetchStore | null>(null);
+  useEffect(() => {
+    if (demo) return;
+    const s = new GeoPrefetchStore(cad, prefetchBlocks(), { unavailableText: GEO_UNAVAILABLE_TEXT });
+    setStore(s);
+    s.start();
+    return () => {
+      s.abort();
+      setStore(null);
+    };
+  }, [cad, demo]);
+
   return (
     <div style={{ marginTop: 18 }}>
       <div style={{ fontSize: 13, fontWeight: 700, color: "var(--ink2)" }}>Date deschise despre teren</div>
@@ -408,7 +430,7 @@ export function GeoBlocks({ cad, demo = false }: { cad: string; demo?: boolean }
         Informație suplimentară din portaluri publice. Nu modifică datele din registru de mai sus.
       </div>
       {ORDER.map((b) => (
-        <Block key={b} block={b} cad={cad} demo={demo} />
+        <Block key={b} block={b} cad={cad} demo={demo} store={store} />
       ))}
     </div>
   );
