@@ -8,6 +8,10 @@ import { geoFetch, parseJson, type GeoFetchDeps } from "@/lib/geo/http";
 import { wfsUrl } from "@/lib/geo/parcel";
 
 export const GISLOCAL_WFS = "https://gislocal.md/geoserver/apl/wfs";
+// Служебные данные gislocal почти не меняются: список слоёв (полный GetCapabilities — самый тяжёлый
+// запрос) — 7 дней (было 1), колонка геометрии слоя — 30 дней (было 7). Данные блоков — свои TTL.
+export const GISLOCAL_LAYERS_TTL_DAYS = 7;
+export const GISLOCAL_GEOMCOL_TTL_DAYS = 30;
 
 // ── Список слоёв (раз в сутки; храним только имена) ──
 export function parseLayerNames(xml: string): string[] {
@@ -15,7 +19,7 @@ export function parseLayerNames(xml: string): string[] {
 }
 
 export async function gislocalLayers(deps: GeoFetchDeps = {}): Promise<CachedOutcome<{ names: string[] }>> {
-  return cached<{ names: string[] }>("layers", "gislocal-apl", 1, async () => {
+  return cached<{ names: string[] }>("layers", "gislocal-apl", GISLOCAL_LAYERS_TTL_DAYS, async () => {
     const q = new URLSearchParams({ service: "WFS", version: "1.1.0", request: "GetCapabilities" });
     const r = await geoFetch(`${GISLOCAL_WFS}?${q.toString()}`, deps);
     if (!r.ok) return { status: "unavailable", reason: `layers_${r.kind}` };
@@ -37,7 +41,7 @@ export function parseGeomColumn(xsd: string): string | null {
 }
 
 export async function geomColumn(layer: string, deps: GeoFetchDeps = {}): Promise<string | null> {
-  const o = await cached<{ col: string }>("geomcol", `gislocal:${layer}`, 7, async () => {
+  const o = await cached<{ col: string }>("geomcol", `gislocal:${layer}`, GISLOCAL_GEOMCOL_TTL_DAYS, async () => {
     const q = new URLSearchParams({ service: "WFS", version: "1.1.0", request: "DescribeFeatureType", typeName: `apl:${layer}` });
     const r = await geoFetch(`${GISLOCAL_WFS}?${q.toString()}`, deps);
     if (!r.ok) return { status: "unavailable", reason: `geomcol_${r.kind}` };
