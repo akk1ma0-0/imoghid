@@ -34,12 +34,30 @@ export async function runGeoBlock(
   const now = new Date();
   // Отключённый блок (lib/geo/enabled-blocks.ts) — без участка, обработчика и запросов к порталам.
   if (!isBlockEnabled(block)) return { res: { block, status: "unavailable", sourceDate: null, consultedAt: now.toISOString() }, log: { cache: "-", reason: "not_enabled" } };
+  if (!HANDLERS[block]) return { res: { block, status: "unavailable", sourceDate: null, consultedAt: now.toISOString() }, log: { cache: "-", reason: "no_handler" } };
+  let p: CachedOutcome<Parcel>;
+  try {
+    const tp = performance.now();
+    p = await getParcelImpl(keys.parcelKey);
+    setParcelMs(performance.now() - tp);
+  } catch {
+    return { res: { block, status: "unavailable", sourceDate: null, consultedAt: now.toISOString() }, log: { cache: "-", reason: "exception" } };
+  }
+  return runGeoBlockWithParcel(block, keys, p);
+}
+
+// Блок по уже полученному участку — общий шаг для одиночного роута и потока предзагрузки (там
+// участок берётся один раз на все блоки).
+export async function runGeoBlockWithParcel(
+  block: GeoBlockId,
+  keys: CadKeys,
+  p: CachedOutcome<Parcel>,
+): Promise<{ res: GeoApiResponse; log: RunLog }> {
+  const now = new Date();
+  if (!isBlockEnabled(block)) return { res: { block, status: "unavailable", sourceDate: null, consultedAt: now.toISOString() }, log: { cache: "-", reason: "not_enabled" } };
   const handler = HANDLERS[block];
   if (!handler) return { res: { block, status: "unavailable", sourceDate: null, consultedAt: now.toISOString() }, log: { cache: "-", reason: "no_handler" } };
   try {
-    const tp = performance.now();
-    const p = await getParcelImpl(keys.parcelKey);
-    setParcelMs(performance.now() - tp);
     if (p.status !== "ok" || !p.data) {
       return {
         res: { block, status: p.status === "no_data" ? "no_data" : "unavailable", notFound: p.status === "no_data", sourceDate: null, consultedAt: p.fetchedAt.toISOString() },
