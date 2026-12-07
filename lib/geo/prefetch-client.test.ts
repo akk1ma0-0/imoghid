@@ -164,6 +164,25 @@ describe("GeoPrefetchStore", () => {
     assert.equal((s.get("zonare") as Extract<BlockState, { kind: "done" }>).res.status, "ok");
   });
 
+  it("без fetchImpl вызывает глобальный fetch без чужого this (в браузере иначе Illegal invocation)", async () => {
+    const real = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = function (this: unknown) {
+      if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+      calls++;
+      return Promise.resolve(streamResponse([{ text: line("evaluare") }]));
+    } as typeof fetch;
+    try {
+      const s = new GeoPrefetchStore("c", BLOCKS, { unavailableText: "u" });
+      s.start();
+      await settle();
+      assert.equal(calls, 1);
+      assert.equal(s.get("evaluare").kind, "done");
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
   it("строки чужих (не запрошенных) блоков и служебная «done» игнорируются", async () => {
     const { impl } = fakeFetch(() => streamResponse([{ text: line("sol") }, { text: '{"done":true,"blocks":3}\n' }, { text: "not json\n" }, { text: line("zonare") }]));
     const s = new GeoPrefetchStore("c", BLOCKS, { fetchImpl: impl, unavailableText: "u" });

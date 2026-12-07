@@ -52,8 +52,15 @@ export class GeoPrefetchStore {
     private readonly opts: PrefetchStoreOpts,
   ) {}
 
+  // Глобальный fetch нельзя вызывать как метод чужого объекта: в браузере «this.fetchImpl(...)» с
+  // голым fetch бросает «Illegal invocation». Поэтому — обёртка, вызывающая fetch от globalThis.
   private get fetchImpl(): typeof fetch {
-    return this.opts.fetchImpl ?? fetch;
+    return this.opts.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+  }
+
+  // Сбой (не отмена) — в консоль только имя ошибки: без номера и данных, но и не молча.
+  private warn(e: unknown) {
+    if (!this.aborted) console.warn("[geo-prefetch]", e instanceof Error ? e.name : "error");
   }
   private now(): number {
     return (this.opts.now ?? Date.now)();
@@ -116,8 +123,9 @@ export class GeoPrefetchStore {
       }
       buf += dec.decode();
       for (const l of splitNdjson(`${buf}\n`).lines) this.acceptLine(l, todo);
-    } catch {
-      // отмена или сеть — блоки без результата уйдут на запасной путь в afterStream
+    } catch (e) {
+      // отмена — тихо; сбой — в консоль. Блоки без результата уйдут на запасной путь в afterStream.
+      this.warn(e);
     }
   }
 
@@ -162,7 +170,8 @@ export class GeoPrefetchStore {
         return;
       }
       this.set(block, { kind: "done", res: j, at: this.now() });
-    } catch {
+    } catch (e) {
+      this.warn(e);
       this.set(block, { kind: "error", text: this.opts.unavailableText, at: this.now() });
     }
   }
