@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { verifyRecaptchaRequest } from "@/lib/recaptcha";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/transaction-auth";
 import { generateOrder, minAmountError, paymentCurrency } from "@/lib/payments";
@@ -31,6 +32,8 @@ export async function POST(request: Request) {
   // бета-списка (иначе кнопка вела бы в тупик).
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return NextResponse.json({ error: "Cerere invalidă." }, { status: 400 });
+  const captchaBlock = await verifyRecaptchaRequest(request, body);
+  if (captchaBlock) return captchaBlock;
   // Разовые платежи (O accesare, sobre-limit): без подписок и сохранения карты — открыты тем же
   // переключателем, что и первая оплата подписки.
   const oneTime = isOneTimePurpose(body.purpose);

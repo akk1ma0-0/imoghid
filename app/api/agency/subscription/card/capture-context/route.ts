@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { verifyRecaptchaRequest } from "@/lib/recaptcha";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/transaction-auth";
 import { generateOrder, paymentCurrency } from "@/lib/payments";
@@ -22,6 +23,8 @@ export async function POST(request: Request) {
   const sess = await requireSession();
   if ("response" in sess) return sess.response;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const captchaBlock = await verifyRecaptchaRequest(request, body);
+  if (captchaBlock) return captchaBlock;
   if (!body || body.agreedToRecurring !== true) {
     return NextResponse.json({ error: "Bifați acordul pentru plata lunară automată." }, { status: 400 });
   }
