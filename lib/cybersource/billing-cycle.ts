@@ -9,7 +9,9 @@
 // Идемпотентность: строка Payment (subscriptionId, periodStart, attemptNo) создаётся до вызова API
 // (payments.ts → claimChargeAttempt); переходы подписки — условными updateMany (повторный/
 // параллельный запуск не продлевает период дважды). Таймаут/5xx → Payment UNKNOWN, повторного
-// списания нет, пока исход не прояснит сверка (search.ts).
+// списания нет, пока исход не прояснит сверка (search.ts). PAID-попытка за текущий период, после
+// которой подписка не продлена (сбой между записью PAID и продлением), продлевается без нового
+// запроса в CyberSource (applyPaidAttempt) — и в шаге 0 charge(), и при duplicate:PAID.
 // Агентские подписки (kind AGENCY): сумма = места периода × цена места агентства, сверяется с
 // последним согласием (иначе удержание PRICE_CHANGED); продление двигает Agency.planExpiresAt
 // (доступ участников), а не личный план владельца. См. ветки *Agency ниже.
@@ -46,23 +48,35 @@ import {
   sendSubscriptionEndedEmail,
 } from "@/lib/email";
 
-const IN_FLIGHT_MS = 15 * 60 * 1000; // PENDING-попытка моложе — её ещё обрабатывает другой запуск
-const NOT_FOUND_GIVE_UP_MS = 60 * 60 * 1000; // UNKNOWN, которого нет в CyberSource через час, — не прошёл
+export const IN_FLIGHT_MS = 15 * 60 * 1000; // PENDING-попытка моложе — её ещё обрабатывает другой запуск
+// PENDING/UNKNOWN, которого нет в поиске CyberSource дольше этого, считаем не прошедшим (FAILED) и
+// разрешаем следующую попытку. С запасом на задержку индекса поиска: ложное «не найдено» привело
+// бы к повторному списанию за тот же период.
+export const NOT_FOUND_GIVE_UP_MS = 6 * 60 * 60 * 1000;
+// Бюджет времени одного запуска runBillingCycle: новая подписка не начинается, если он исчерпан
+// (начатая — дорабатывает). Под maxDuration = 60 с на Vercel Hobby без Fluid compute: ~45 с на
+// подписки + запас ~15 с на подписку, уже бывшую в работе (до двух операций CS по 15 с).
+// На Vercel Pro с Fluid compute (maxDuration до 300 с) можно поднять до ~240 000.
+export const BILLING_BUDGET_MS = 45_000;
 const UPGRADE_WINDOW_MS = 60 * 60 * 1000; // клиент оплачивает переход Basic → Pro — старую подписку не списываем
 
 type Sub = Subscription & {
   paymentMethod: PaymentMethod | null;
-  user: { id: string; email: string; name: string; plan: string | null; planActivatedAt: Date | null };
+  user: { id: string; email: string; name: string; phone: string | null; plan: string | null; planActivatedAt: Date | null };
   agency: { id: string; pricePerSeatMdl: number; seatsPaid: number } | null;
 };
 
 const SUB_INCLUDE = {
   paymentMethod: true,
-  user: { select: { id: true, email: true, name: true, plan: true, planActivatedAt: true } },
+  user: { select: { id: true, email: true, name: true, phone: true, plan: true, planActivatedAt: true } },
   agency: { select: { id: true, pricePerSeatMdl: true, seatsPaid: true } },
 } as const;
 
 export type BillingResult = { subscriptionId: string; action: string; result: string };
+
+// Итог запуска: результаты обработанных подписок, остановка по бюджету времени и число
+// подписок из выбранной пачки, до которых не дошли (их подхватит следующий запуск).
+export type BillingRun = { results: BillingResult[]; stoppedByTime: boolean; remaining: number };
 
 function log(line: Record<string, unknown>, level: "info" | "warn" | "error" = "info") {
   const s = JSON.stringify({ evt: "cs_billing", ...line });
@@ -73,7 +87,23 @@ function log(line: Record<string, unknown>, level: "info" | "warn" | "error" = "
 
 const cents = (v: string | number) => Math.round(Number(v) * 100);
 
-export async function runBillingCycle(opts: { now?: Date; subscriptionId?: string; limit?: number } = {}): Promise<BillingResult[]> {
+export type BillingCycleOpts = {
+  now?: Date;
+  subscriptionId?: string;
+  limit?: number;
+  // Бюджет времени (мс) и источник часов — для тестов; по умолчанию BILLING_BUDGET_MS и Date.now.
+  budgetMs?: number;
+  clock?: () => number;
+};
+
+export async function runBillingCycle(opts: BillingCycleOpts = {}): Promise<BillingResult[]> {
+  return (await runBillingCycleDetailed(opts)).results;
+}
+
+export async function runBillingCycleDetailed(opts: BillingCycleOpts = {}): Promise<BillingRun> {
+  const clock = opts.clock ?? Date.now;
+  const startedAt = clock();
+  const budget = opts.budgetMs ?? BILLING_BUDGET_MS;
   const now = opts.now ?? new Date();
   const subs = (await prisma.subscription.findMany({
     where: opts.subscriptionId
@@ -92,7 +122,15 @@ export async function runBillingCycle(opts: { now?: Date; subscriptionId?: strin
   })) as Sub[];
 
   const results: BillingResult[] = [];
-  for (const sub of subs) {
+  let stoppedByTime = false;
+  for (let i = 0; i < subs.length; i++) {
+    // Перед каждой следующей подпиской (первая всегда обрабатывается): бюджет вышел → стоп.
+    // Уже начатую подписку не прерываем — проверка только на границе между подписками.
+    if (i > 0 && clock() - startedAt >= budget) {
+      stoppedByTime = true;
+      break;
+    }
+    const sub = subs[i];
     const action = decideSubscriptionAction(sub, now);
     try {
       const result = await processSubscription(sub, action, now);
@@ -103,7 +141,9 @@ export async function runBillingCycle(opts: { now?: Date; subscriptionId?: strin
       log({ subscriptionId: sub.id, action, result: "error", message: e instanceof Error ? e.message : String(e) }, "error");
     }
   }
-  return results;
+  const remaining = subs.length - results.length;
+  if (stoppedByTime) log({ stoppedByTime: true, processed: results.length, remaining }, "warn");
+  return { results, stoppedByTime, remaining };
 }
 
 async function processSubscription(sub: Sub, action: string, now: Date): Promise<string> {
@@ -173,6 +213,18 @@ async function remind(sub: Sub): Promise<string> {
 async function charge(sub: Sub, now: Date): Promise<string> {
   const periodStart = sub.currentPeriodEnd; // оплачиваемый период начинается с конца текущего
 
+  // 0) Списание за этот период уже прошло (PAID), а подписка не продлена — процесс упал между
+  //    записью PAID и продлением. Продлеваем без нового запроса в CyberSource.
+  const paid = await prisma.payment.findFirst({
+    where: { subscriptionId: sub.id, initiator: "MERCHANT", periodStart, status: "PAID" },
+    orderBy: { attemptNo: "desc" },
+    select: { id: true },
+  });
+  if (paid) {
+    const r = await applyPaidAttempt(sub, paid.id, now);
+    if (r) return r;
+  }
+
   // 1) Незавершённая попытка за этот период — сначала прояснить её исход, без нового списания.
   const pending = await prisma.payment.findFirst({
     where: { subscriptionId: sub.id, initiator: "MERCHANT", periodStart, status: { in: ["PENDING", "UNKNOWN"] } },
@@ -219,6 +271,8 @@ async function charge(sub: Sub, now: Date): Promise<string> {
     res = await chargeSavedCard({
       userId: sub.userId,
       payerEmail: sub.user.email,
+      payerName: sub.user.name,
+      payerPhone: sub.user.phone,
       plan: plan as "BASIC" | "PRO",
       subscriptionId: sub.id,
       periodStart,
@@ -233,7 +287,7 @@ async function charge(sub: Sub, now: Date): Promise<string> {
     log({ subscriptionId: sub.id, error: e instanceof Error ? e.message : String(e) }, "error");
     return setHold(sub, "CHARGE_REJECTED_LOCALLY", "CS_BILLING_LOCAL");
   }
-  if (res.kind === "duplicate") return `duplicate:${res.status}`;
+  if (res.kind === "duplicate") return duplicateResult(sub, res, now);
 
   const o = res.outcome;
   log({ subscriptionId: sub.id, paymentId: res.paymentId, attemptNo, outcome: o.kind, csTransactionId: "requestId" in o ? o.requestId : null });
@@ -249,6 +303,32 @@ async function charge(sub: Sub, now: Date): Promise<string> {
     default: // invalid / auth_error / not_found — наша сторона
       return applyFailure(sub, "config", now, attemptNo, res.paymentId);
   }
+}
+
+// Оплаченная (PAID) MIT-попытка этой подписки, которую не применили: продлеваем только если она за
+// ТЕКУЩИЙ период (periodStart = sub.currentPeriodEnd). applySuccess идемпотентен (условие на
+// currentPeriodEnd): повторный вызов → already_extended, без второго продления и без второго чека.
+// null — платёж не подходит (не PAID, не MERCHANT, чужая подписка или другой период).
+async function applyPaidAttempt(sub: Sub, paymentId: string, now: Date): Promise<string | null> {
+  const p = await prisma.payment.findUnique({
+    where: { id: paymentId },
+    select: { status: true, initiator: true, subscriptionId: true, periodStart: true },
+  });
+  if (!p || p.status !== "PAID" || p.initiator !== "MERCHANT" || p.subscriptionId !== sub.id) return null;
+  if (!p.periodStart || p.periodStart.getTime() !== sub.currentPeriodEnd.getTime()) return null;
+  const r = await applySuccess(sub, paymentId, now);
+  log({ subscriptionId: sub.id, paymentId, recovered: "paid_not_applied", result: r }, "warn");
+  return r;
+}
+
+// Попытка с этим ключом уже есть. Если она оплачена — продлеваем (параллельный запуск успел
+// списать между нашей проверкой и клеймом); иначе её исход прояснит следующий запуск.
+async function duplicateResult(sub: Sub, res: { paymentId: string; status: string }, now: Date): Promise<string> {
+  if (res.status === "PAID") {
+    const r = await applyPaidAttempt(sub, res.paymentId, now);
+    if (r) return r;
+  }
+  return `duplicate:${res.status}`;
 }
 
 // Попытка с неясным исходом: сверка по нашему reference code (Payment.order).
@@ -327,7 +407,7 @@ async function applySuccess(sub: Sub, paymentId: string, now: Date): Promise<str
         customerName: sub.user.name,
         plan: p.plan,
         purpose: "SUBSCRIPTION",
-        rrn: null,
+        rrn: p.rrn,
         approval: p.approval,
         cardLast4: sub.paymentMethod?.cardLast4 ?? null,
         cardNetwork: sub.paymentMethod?.cardBrand ?? null,
@@ -519,6 +599,8 @@ async function chargeAgency(sub: Sub, now: Date, periodStart: Date): Promise<str
     res = await chargeSavedCard({
       userId: sub.userId,
       payerEmail: sub.user.email,
+      payerName: sub.user.name,
+      payerPhone: sub.user.phone,
       plan: "HUB",
       purpose: "AGENCY_SEATS",
       seats: t.seats,
@@ -534,7 +616,7 @@ async function chargeAgency(sub: Sub, now: Date, periodStart: Date): Promise<str
     log({ subscriptionId: sub.id, error: e instanceof Error ? e.message : String(e) }, "error");
     return setHold(sub, "CHARGE_REJECTED_LOCALLY", "CS_BILLING_LOCAL");
   }
-  if (res.kind === "duplicate") return `duplicate:${res.status}`;
+  if (res.kind === "duplicate") return duplicateResult(sub, res, now);
 
   const o = res.outcome;
   log({ subscriptionId: sub.id, paymentId: res.paymentId, attemptNo, seats: t.seats, outcome: o.kind, csTransactionId: "requestId" in o ? o.requestId : null });
@@ -607,7 +689,7 @@ async function applyAgencySuccess(sub: Sub, paymentId: string, now: Date): Promi
         purpose: "AGENCY_SEATS",
         seats: p.seats,
         agency: agencyReceiptInfo(p, done),
-        rrn: null,
+        rrn: p.rrn,
         approval: p.approval,
         cardLast4: sub.paymentMethod?.cardLast4 ?? null,
         cardNetwork: sub.paymentMethod?.cardBrand ?? null,

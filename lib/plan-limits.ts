@@ -60,9 +60,11 @@ export const OVER_LIMIT_FEE_MDL: Record<
   SubscriptionPlan,
   Partial<Record<LimitedFeature, number | null>>
 > = {
-  BASIC: { DOSAR_ANALYSIS: 15, CADASTRU_CHECK: 5 },
+  // Не меньше 10 MDL — минимальная сумма платежа по требованию банка (MIN_AMOUNT_MDL, lib/payments.ts).
+  // 2026-12-08: Basic cadastru и HUB dosar подняты с 5 до 10 MDL (согласовано с юристом).
+  BASIC: { DOSAR_ANALYSIS: 15, CADASTRU_CHECK: 10 },
   PRO: { DOSAR_ANALYSIS: 10, CADASTRU_CHECK: null }, // Pro cadastru — безлимит
-  HUB: { DOSAR_ANALYSIS: 5, CADASTRU_CHECK: null }, // HUB dosar +5 (TARIFE), cadastru безлимит
+  HUB: { DOSAR_ANALYSIS: 10, CADASTRU_CHECK: null }, // HUB dosar 10 MDL, cadastru безлимит
 };
 
 // Сумма доплаты sobre-limit (MDL) для фичи на плане, либо null если доплата не

@@ -2,14 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { recurringConsentText, TERMS_CONSENT_TEXT } from "@/lib/recurring-consent";
+import { recurringConsentText, RETURN_POLICY_HREF, SERVICE_CONSENT_VERSION } from "@/lib/recurring-consent";
+import { ServiceConsentLabel } from "@/components/ServiceConsentLabel";
 
 // Клиент Unified Checkout v1 (JS API: VAS.UnifiedCheckout → createCheckout → mount).
 // Форма карты — в iframe CyberSource: номер карты и CVV не проходят ни через наш фронт, ни через
 // сервер. Библиотека грузится по URL и SRI-хешу из capture context. С completeMandate
 // (autoProcessing по умолчанию) mount() возвращает JWT результата; сервер его не принимает на
 // веру — перечитывает транзакцию у CyberSource (/api/payments/cs/complete).
-type Intent = { purpose: "SUBSCRIPTION" | "AGENCY_SEATS" | "AGENCY_TOPUP"; plan: string; seats: number | null; takeOwnerSeat: boolean };
+type Intent = { purpose: "SUBSCRIPTION" | "AGENCY_SEATS" | "AGENCY_TOPUP" | "SINGLE_ACCESS" | "OVERAGE"; plan: string; seats: number | null; takeOwnerSeat: boolean; feature?: string };
 
 type UcCheckout = { mount(target: string): Promise<string>; destroy?(): void };
 type UcClient = { createCheckout(opts: { autoProcessing: boolean }): Promise<UcCheckout>; destroy?(): void };
@@ -48,6 +49,8 @@ export function CheckoutClient(props: {
 }) {
   const backHref = props.backHref ?? "/app/pending";
   const [terms, setTerms] = useState(false);
+  // Разовый платёж («O accesare», sobre-limit): одна галочка, без автосписания и без сохранения карты.
+  const oneTime = props.intent.purpose === "SINGLE_ACCESS" || props.intent.purpose === "OVERAGE";
   const [recurring, setRecurring] = useState(false);
   const [phase, setPhase] = useState<"consent" | "loading" | "card" | "verifying" | "error">("consent");
   const [message, setMessage] = useState<string | null>(null);
@@ -73,7 +76,7 @@ export function CheckoutClient(props: {
       }).catch(() => null);
       const data = (await r?.json().catch(() => null)) as { status?: string } | null;
       if (data?.status === "paid" || data?.status === "already_paid") {
-        window.location.assign("/payment-result");
+        window.location.assign(`/payment-result?pid=${encodeURIComponent(paymentId)}`);
         return;
       }
       if (data?.status === "declined") {
@@ -93,7 +96,7 @@ export function CheckoutClient(props: {
   }
 
   async function start() {
-    if (!terms || !recurring) return;
+    if (!terms || (!oneTime && !recurring)) return;
     setPhase("loading");
     setMessage(null);
     try {
@@ -104,8 +107,8 @@ export function CheckoutClient(props: {
           ...props.intent,
           expectedAmount: props.amount,
           agreedToTerms: true,
-          agreedToRecurring: true,
-          consentVersion: props.consentVersion,
+          ...(oneTime ? {} : { agreedToRecurring: true, consentVersion: props.consentVersion }),
+          serviceConsentVersion: SERVICE_CONSENT_VERSION,
         }),
       });
       const data = (await r.json().catch(() => null)) as
@@ -138,25 +141,26 @@ export function CheckoutClient(props: {
   return (
     <div>
       <p style={{ fontSize: 14, color: "var(--ink3)", marginBottom: 18 }}>
-        {props.description} — <b style={{ color: "var(--ink)" }}>{props.priceLine ?? `${props.amount} ${props.currency} / lună`}</b>
+        {props.description} — <b style={{ color: "var(--ink)" }}>{props.priceLine ?? (oneTime ? `${props.amount} ${props.currency}, plată unică` : `${props.amount} ${props.currency} / lună`)}</b>
       </p>
 
       <div className="card">
         <div className="card-bd" style={{ padding: 20 }}>
           <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 13, marginBottom: 12, cursor: "pointer" }}>
             <input type="checkbox" checked={terms} disabled={phase !== "consent"} onChange={(e) => setTerms(e.target.checked)} style={{ marginTop: 2 }} />
-            <span>
-              {TERMS_CONSENT_TEXT}{" "}
-              <a href="/termeni" target="_blank" rel="noopener noreferrer">Termeni și Condiții</a>
-            </span>
+            <ServiceConsentLabel />
           </label>
-          <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 13, marginBottom: 16, cursor: "pointer" }}>
-            <input type="checkbox" checked={recurring} disabled={phase !== "consent"} onChange={(e) => setRecurring(e.target.checked)} style={{ marginTop: 2 }} />
-            <span>{props.consentText ?? recurringConsentText(props.amount, props.currency)}</span>
-          </label>
+          {oneTime ? (
+            <div style={{ marginBottom: 4 }} />
+          ) : (
+            <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 13, marginBottom: 16, cursor: "pointer" }}>
+              <input type="checkbox" checked={recurring} disabled={phase !== "consent"} onChange={(e) => setRecurring(e.target.checked)} style={{ marginTop: 2 }} />
+              <span>{props.consentText ?? recurringConsentText(props.amount, props.currency)}</span>
+            </label>
+          )}
 
           {phase === "consent" && (
-            <button className="btn solid" style={{ width: "100%", justifyContent: "center" }} disabled={!terms || !recurring} onClick={start}>
+            <button className="btn solid" style={{ width: "100%", justifyContent: "center" }} disabled={!terms || (!oneTime && !recurring)} onClick={start}>
               Continuă spre plată →
             </button>
           )}
@@ -180,7 +184,8 @@ export function CheckoutClient(props: {
           )}
           <p style={{ fontSize: 11.5, color: "var(--ink3)", marginTop: 14, lineHeight: 1.5 }}>
             Datele cardului se introduc într-o fereastră securizată a procesatorului de plăți și nu ajung la ImoGhid.
-            Plata poate necesita confirmare 3-D Secure de la banca dvs.
+            Plata poate necesita confirmare 3-D Secure de la banca dvs.{" "}
+            <a href={RETURN_POLICY_HREF} target="_blank" rel="noopener noreferrer">Termenii de returnare</a>.
           </p>
         </div>
       </div>

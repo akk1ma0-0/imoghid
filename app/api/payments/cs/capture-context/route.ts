@@ -2,45 +2,48 @@ import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/transaction-auth";
-import { generateOrder, paymentCurrency } from "@/lib/payments";
+import { generateOrder, minAmountError, paymentCurrency } from "@/lib/payments";
+import { clientIp } from "@/lib/http-meta";
+import { payerSnapshot } from "@/lib/payer-snapshot";
+import { paymentDescription } from "@/lib/payment-description";
 import { isCyberSourceEnabledFor } from "@/lib/payment-provider";
 import { resolvePaymentIntent } from "@/lib/payment-intent";
-import { AGENCY_TOPUP_CONSENT_VERSION, RECURRING_CONSENT_VERSION } from "@/lib/recurring-consent";
+import { isOneTimePurpose } from "@/lib/one-time-payments";
+import { AGENCY_TOPUP_CONSENT_VERSION, ONE_TIME_CONSENT_VERSION, RECURRING_CONSENT_VERSION, SERVICE_CONSENT_VERSION } from "@/lib/recurring-consent";
+import { csConsentError, csOneTimeConsentError } from "@/lib/service-consent";
 import { hasOwnAgencyCsSubscription } from "@/lib/agency-subscription-service";
+import { buildBillTo } from "@/lib/cybersource/bill-to";
 import { createCaptureContext } from "@/lib/cybersource/checkout";
 import { checkPersonalCheckout, hasOwnCsSubscription } from "@/lib/plan-change-service";
 
 // POST /api/payments/cs/capture-context
-//   { purpose, plan?, seats?, takeOwnerSeat?, agreedToTerms, agreedToRecurring, consentVersion }
+//   { purpose, plan?, seats?, takeOwnerSeat?, agreedToTerms, agreedToRecurring, consentVersion, serviceConsentVersion }
 // → { paymentId, captureContext, clientLibrary, clientLibraryIntegrity, amount, currency }.
 // Создаёт Payment (PENDING, CYBERSOURCE, CUSTOMER, payerEmail) и запись согласия (версия текста,
 // сумма, ip, user-agent), затем capture context Unified Checkout. Сумма — только сервер.
-function clientIp(request: Request): string | null {
-  const xff = request.headers.get("x-forwarded-for");
-  return (xff ? xff.split(",")[0].trim() : request.headers.get("x-real-ip")) || null;
-}
-
 export async function POST(request: Request) {
   const sess = await requireSession();
   if ("response" in sess) return sess.response;
 
-  const user = await prisma.user.findUnique({ where: { id: sess.userId }, select: { email: true, role: true } });
+  const user = await prisma.user.findUnique({ where: { id: sess.userId }, select: { email: true, name: true, phone: true, role: true } });
   if (!user) return NextResponse.json({ error: "Utilizator negăsit." }, { status: 404 });
   // Владелец подписки CyberSource (личной или агентской) может сменить план / докупить места и вне
   // бета-списка (иначе кнопка вела бы в тупик).
-  if (!isCyberSourceEnabledFor(user) && !(await hasOwnCsSubscription(sess.userId)) && !(await hasOwnAgencyCsSubscription(sess.userId))) {
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return NextResponse.json({ error: "Cerere invalidă." }, { status: 400 });
+  // Разовые платежи (O accesare, sobre-limit): без подписок и сохранения карты — открыты тем же
+  // переключателем, что и первая оплата подписки.
+  const oneTime = isOneTimePurpose(body.purpose);
+  if (oneTime) {
+    if (!isCyberSourceEnabledFor(user)) return NextResponse.json({ error: "Plata cu cardul nu este disponibilă." }, { status: 403 });
+  } else if (!isCyberSourceEnabledFor(user) && !(await hasOwnCsSubscription(sess.userId)) && !(await hasOwnAgencyCsSubscription(sess.userId))) {
     return NextResponse.json({ error: "Plata cu cardul salvat nu este disponibilă." }, { status: 403 });
   }
 
-  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!body) return NextResponse.json({ error: "Cerere invalidă." }, { status: 400 });
-  if (body.agreedToTerms !== true || body.agreedToRecurring !== true) {
-    return NextResponse.json({ error: "Trebuie să bifați ambele acorduri." }, { status: 400 });
-  }
-  const expectedVersion = body.purpose === "AGENCY_TOPUP" ? AGENCY_TOPUP_CONSENT_VERSION : RECURRING_CONSENT_VERSION;
-  if (body.consentVersion !== expectedVersion) {
-    return NextResponse.json({ error: "Textul acordului s-a actualizat. Reîncărcați pagina." }, { status: 409 });
-  }
+  // Подписки: обе галочки + версии текстов. Разовые: только единая галочка оплаты (serviceConsentVersion).
+  const expectedVersion = oneTime ? ONE_TIME_CONSENT_VERSION : body.purpose === "AGENCY_TOPUP" ? AGENCY_TOPUP_CONSENT_VERSION : RECURRING_CONSENT_VERSION;
+  const consentErr = oneTime ? csOneTimeConsentError(body) : csConsentError(body, expectedVersion);
+  if (consentErr) return NextResponse.json({ error: consentErr.error }, { status: consentErr.status });
 
   const resolved = await resolvePaymentIntent(sess.userId, body);
   if (!resolved.ok) return NextResponse.json({ error: resolved.message }, { status: resolved.status });
@@ -65,6 +68,10 @@ export async function POST(request: Request) {
   // Докупка мест: оплата сейчас — пропорция, согласие — на новую месячную сумму; платёж сразу
   // привязан к подписке (выдача мест — в cit.ts, биллинг ждёт её исхода).
   const currency = paymentCurrency();
+  // Оплата (сумма > 0) — не меньше 10 MDL (требование банка). Проверка карты на 0.00 идёт другими
+  // роутами (subscription/card) и здесь не встречается.
+  const minErr = minAmountError(intent.amount, currency);
+  if (minErr) return NextResponse.json({ error: minErr }, { status: 400 });
   const amount = intent.amount.toFixed(2);
   const consentAmount = intent.topup ? intent.topup.monthlyAmount : amount;
   // Сумма докупки считается по дням — на границе суток могла измениться после показа страницы.
@@ -77,11 +84,17 @@ export async function POST(request: Request) {
       order: generateOrder(),
       userId: sess.userId,
       payerEmail: user.email,
+      ...payerSnapshot({
+        user,
+        request,
+        description: paymentDescription({ plan: intent.plan, purpose: intent.purpose, seats: intent.seats, overageFeature: intent.overageFeature }),
+      }),
       plan: intent.plan,
       amount,
       currency,
       purpose: intent.purpose,
       seats: intent.seats,
+      overageFeature: intent.overageFeature ?? null,
       ownerTakesSeat: intent.ownerTakesSeat,
       provider: "CYBERSOURCE",
       initiator: "CUSTOMER",
@@ -95,6 +108,7 @@ export async function POST(request: Request) {
       userId: sess.userId,
       paymentId: payment.id,
       textVersion: expectedVersion,
+      serviceTextVersion: SERVICE_CONSENT_VERSION,
       amount: consentAmount,
       currency,
       ip: clientIp(request),
@@ -102,7 +116,8 @@ export async function POST(request: Request) {
     },
   });
 
-  const cc = await createCaptureContext({ amount, currency, referenceCode: payment.order });
+  // Разовый платёж — без токенов TMS: карта не сохраняется, MIT/подписки нет.
+  const cc = await createCaptureContext({ amount, currency, referenceCode: payment.order, storeCard: !intent.oneTime, billTo: buildBillTo(user) });
   if (!cc.ok) {
     await prisma.payment.update({
       where: { id: payment.id },

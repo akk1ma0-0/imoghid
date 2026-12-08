@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { recordAdminAction } from "@/lib/audit";
 import { AGENCY_MIN_SEATS } from "@/lib/plan-limits";
+import { agencyPriceError } from "@/lib/agency-subscription-rules";
 
 const AGENCY_PERIOD_DAYS = 30;
 
@@ -32,9 +33,10 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
-  if (!Number.isInteger(pricePerSeatMdl) || pricePerSeatMdl < 0) {
-    return NextResponse.json({ error: "pricePerSeatMdl invalid." }, { status: 400 });
-  }
+  // Сумма агентства (места × цена) не меньше минимума платежа 10 MDL — даже после сокращения до
+  // минимального числа мест; иначе автосписание упадёт на проверке суммы.
+  const priceErr = agencyPriceError(seatsPaid, pricePerSeatMdl);
+  if (priceErr) return NextResponse.json({ error: priceErr }, { status: 400 });
 
   const owner = await prisma.user.findUnique({ where: { email }, select: { id: true } });
   if (!owner) {

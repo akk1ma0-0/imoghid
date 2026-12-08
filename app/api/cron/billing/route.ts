@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 
-import { billingEnabled, runBillingCycle } from "@/lib/cybersource/billing-cycle";
+import { billingEnabled, runBillingCycleDetailed } from "@/lib/cybersource/billing-cycle";
 
 // GET /api/cron/billing — цикл автосписаний CyberSource (Authorization: Bearer <CRON_SECRET>).
 // В vercel.json НЕ добавлен (лимит Hobby — 2 cron-задачи): ежедневно цикл вызывается из
@@ -16,10 +16,12 @@ function authorized(request: Request): boolean {
 }
 
 export const dynamic = "force-dynamic";
+// Vercel Hobby без Fluid compute: максимум 60 с (бюджет биллинга внутри — BILLING_BUDGET_MS, 45 с).
+export const maxDuration = 60;
 
 export async function GET(request: Request) {
   if (!authorized(request)) return new NextResponse("Unauthorized", { status: 401 });
   if (!billingEnabled()) return NextResponse.json({ ok: true, skipped: "CS_BILLING_ENABLED is off" });
-  const results = await runBillingCycle();
-  return NextResponse.json({ ok: true, processed: results.length, results });
+  const { results, stoppedByTime, remaining } = await runBillingCycleDetailed();
+  return NextResponse.json({ ok: true, processed: results.length, stoppedByTime, remaining, results });
 }

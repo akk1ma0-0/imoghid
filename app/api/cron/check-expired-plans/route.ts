@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 
 import { prisma } from "@/lib/prisma";
 import { revokeExpiredAgencies } from "@/lib/agency";
-import { billingEnabled, runBillingCycle } from "@/lib/cybersource/billing-cycle";
+import { billingEnabled, runBillingCycleDetailed } from "@/lib/cybersource/billing-cycle";
 
 // GET /api/cron/check-expired-plans — ежедневный отзыв истёкших планов (Vercel Cron).
 // Находит plan != null И planExpiresAt < now() → сбрасывает план и инкрементирует
@@ -22,6 +22,9 @@ function authorized(request: Request): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+// Vercel Hobby без Fluid compute: максимум 60 с (бюджет биллинга внутри — BILLING_BUDGET_MS, 45 с).
+export const maxDuration = 60;
+
 export async function GET(request: Request) {
   if (!authorized(request)) {
     return new NextResponse("Unauthorized", { status: 401 });
@@ -30,13 +33,13 @@ export async function GET(request: Request) {
   // Сначала автосписания CyberSource (CS_BILLING_ENABLED=true): успешное продление сдвигает
   // planExpiresAt до проверки истёкших планов ниже. Отдельный cron не заводим (лимит Hobby — 2).
   // Сбой биллинга не должен блокировать отзыв истёкших планов.
-  let billing: { processed: number; byResult: Record<string, number> } | null = null;
+  let billing: { processed: number; byResult: Record<string, number>; stoppedByTime: boolean; remaining: number } | null = null;
   if (billingEnabled()) {
     try {
-      const results = await runBillingCycle();
+      const { results, stoppedByTime, remaining } = await runBillingCycleDetailed();
       const byResult: Record<string, number> = {};
       for (const r of results) byResult[r.result] = (byResult[r.result] ?? 0) + 1;
-      billing = { processed: results.length, byResult };
+      billing = { processed: results.length, byResult, stoppedByTime, remaining };
     } catch (e) {
       console.error("[cron] billing cycle failed", e);
     }

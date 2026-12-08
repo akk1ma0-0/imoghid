@@ -3,9 +3,13 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/transaction-auth";
 import { generateOrder, paymentCurrency } from "@/lib/payments";
+import { clientIp } from "@/lib/http-meta";
+import { payerSnapshot } from "@/lib/payer-snapshot";
+import { paymentDescription } from "@/lib/payment-description";
 import { RECURRING_CONSENT_VERSION } from "@/lib/recurring-consent";
 import { findOwnSubscription } from "@/lib/subscription-service";
 import { canChangeCard, cooldownLeftMs } from "@/lib/subscription-rules";
+import { buildBillTo } from "@/lib/cybersource/bill-to";
 import { createCaptureContext } from "@/lib/cybersource/checkout";
 
 // POST /api/subscription/card/capture-context { agreedToRecurring, consentVersion }
@@ -14,11 +18,6 @@ import { createCaptureContext } from "@/lib/cybersource/checkout";
 // Payment (purpose CARD_VERIFICATION, 0.00) привязан к подписке владельца; новое согласие на
 // автосписание (сумма подписки, версия текста, ip, user-agent) записывается здесь.
 const COOLDOWN_MS = 20_000;
-
-function clientIp(request: Request): string | null {
-  const xff = request.headers.get("x-forwarded-for");
-  return (xff ? xff.split(",")[0].trim() : request.headers.get("x-real-ip")) || null;
-}
 
 export async function POST(request: Request) {
   const sess = await requireSession();
@@ -48,13 +47,18 @@ export async function POST(request: Request) {
   const recurringAmount = sub.amount ?? consent?.amount;
   if (!recurringAmount) return NextResponse.json({ error: "Abonamentul nu poate fi actualizat acum. Contactați-ne." }, { status: 409 });
   const currency = sub.currency ?? paymentCurrency();
-  const user = await prisma.user.findUnique({ where: { id: sess.userId }, select: { email: true } });
+  const user = await prisma.user.findUnique({ where: { id: sess.userId }, select: { email: true, name: true, phone: true } });
 
   const payment = await prisma.payment.create({
     data: {
       order: generateOrder(),
       userId: sess.userId,
       payerEmail: user?.email ?? null,
+      ...payerSnapshot({
+        user: user ?? { name: null, phone: null },
+        request,
+        description: paymentDescription({ plan: sub.plan, cardVerification: true }),
+      }),
       plan: sub.plan,
       amount: "0.00",
       currency,
@@ -78,7 +82,7 @@ export async function POST(request: Request) {
     },
   });
 
-  const cc = await createCaptureContext({ amount: "0.00", currency, referenceCode: payment.order, type: "AUTH" });
+  const cc = await createCaptureContext({ amount: "0.00", currency, referenceCode: payment.order, type: "AUTH", billTo: buildBillTo({ name: user?.name ?? null, email: user?.email ?? null, phone: user?.phone ?? null }) });
   if (!cc.ok) {
     await prisma.payment.update({ where: { id: payment.id }, data: { status: "FAILED", declineReason: `CAPTURE_CONTEXT_${cc.httpStatus}`.slice(0, 120) } });
     return NextResponse.json({ error: "Actualizarea cardului nu poate fi inițiată acum. Încercați mai târziu." }, { status: 502 });

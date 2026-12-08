@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { paymentCurrency } from "@/lib/payments";
 import { isCyberSourceEnabledFor } from "@/lib/payment-provider";
 import { resolvePaymentIntent } from "@/lib/payment-intent";
+import { isOneTimePurpose } from "@/lib/one-time-payments";
 import { AGENCY_TOPUP_CONSENT_VERSION, agencyTopupConsentText, RECURRING_CONSENT_VERSION } from "@/lib/recurring-consent";
 import { hasOwnAgencyCsSubscription } from "@/lib/agency-subscription-service";
 import { checkPersonalCheckout, hasOwnCsSubscription } from "@/lib/plan-change-service";
@@ -26,17 +27,21 @@ export default async function CheckoutPage({
   const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: { email: true, role: true } });
   if (!user) redirect("/app/pending");
   // Владелец подписки CyberSource меняет план здесь же, даже если его нет в бета-списке.
-  if (!isCyberSourceEnabledFor(user) && !(await hasOwnCsSubscription(session.user.id)) && !(await hasOwnAgencyCsSubscription(session.user.id))) {
-    redirect("/app/pending");
-  }
-
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);
+  // Разовые платежи — только если CyberSource включён переключателем (иначе их ведёт VB).
+  const oneTime = isOneTimePurpose(one(sp.purpose));
+  if (oneTime) {
+    if (!isCyberSourceEnabledFor(user)) redirect("/app/pending");
+  } else if (!isCyberSourceEnabledFor(user) && !(await hasOwnCsSubscription(session.user.id)) && !(await hasOwnAgencyCsSubscription(session.user.id))) {
+    redirect("/app/pending");
+  }
   const input = {
     purpose: one(sp.purpose),
     plan: one(sp.plan),
     seats: one(sp.seats),
     takeOwnerSeat: one(sp.takeOwnerSeat),
+    feature: one(sp.feature),
   };
   const intentRes = await resolvePaymentIntent(session.user.id, input);
   // Личный план при подписке CyberSource: Basic → Pro — замена подписки; остальное — отказ сразу,
@@ -90,13 +95,16 @@ export default async function CheckoutPage({
             plan: resolved.intent.plan,
             seats: resolved.intent.seats,
             takeOwnerSeat: resolved.intent.ownerTakesSeat,
+            feature: resolved.intent.overageFeature,
           }}
           description={resolved.intent.description}
           amount={resolved.intent.amount.toFixed(2)}
           currency={paymentCurrency()}
           consentVersion={topup ? AGENCY_TOPUP_CONSENT_VERSION : RECURRING_CONSENT_VERSION}
           priceLine={
-            topup
+            resolved.intent.oneTime
+              ? `${resolved.intent.amount.toFixed(2)} ${currency}, plată unică`
+              : topup
               ? `acum ${resolved.intent.amount.toFixed(2)} ${currency}, apoi ${topup.monthlyAmount} ${currency} / lună`
               : undefined
           }

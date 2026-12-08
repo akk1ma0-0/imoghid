@@ -16,6 +16,7 @@ import type { Payment, Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { fulfillPaidPayment, isAttributed } from "@/lib/billing";
+import { isOneTimePurpose } from "@/lib/one-time-payments";
 import { agencyReceiptInfo, sendReceiptEmail } from "@/lib/email";
 import { effectiveSeats, seatsAmount } from "@/lib/agency-subscription-rules";
 import { getTransactionDetails } from "@/lib/cybersource/checkout";
@@ -175,11 +176,18 @@ export async function recordCitSuccess(
         networkTransactionId: facts.networkTransactionId,
         processorCode: facts.processorCode,
         approval: facts.approvalCode,
+        ...(facts.rrn ? { rrn: facts.rrn } : {}),
         cardLast4: facts.cardLast4,
       },
     });
 
     if (payment.purpose === "AGENCY_TOPUP") return applyAgencyTopup(tx, payment, facts, now);
+
+    // Разовый платёж («O accesare»): ни токена, ни подписки, ни периода. Только данные транзакции
+    // (записаны выше); PAID и гранты — в fulfillPaidPayment после этой транзакции.
+    if (isOneTimePurpose(payment.purpose)) {
+      return { subscriptionId: null, periodStart: now, periodEnd: now, replacedSubscription: false, retirePaymentMethodId: null };
+    }
 
     // Старая подписка (Basic → Pro): её токен удалим после транзакции, если он не нужен новой.
     const old = payment.replacesSubscriptionId
@@ -335,7 +343,7 @@ export async function completeCitPayment(args: {
     // Записи CyberSource (токен, подписка, согласие; при Basic → Pro — закрытие старой подписки)
     // одной транзакцией БД. Повтор после сбоя продолжит с того же места.
     const rec = await recordCitSuccess(payment.id, facts, now);
-    if (!facts.customerId || !facts.paymentInstrumentId) {
+    if (!isOneTimePurpose(payment.purpose) && (!facts.customerId || !facts.paymentInstrumentId)) {
       // Оплата прошла, но токен не создан — автопродление невозможно; план выдаём за оплаченный период.
       console.warn(JSON.stringify({ evt: "cs_cit_complete", paymentId: payment.id, csTransactionId: facts.id, warn: "NO_TMS_TOKEN" }));
     }
@@ -362,7 +370,7 @@ export async function completeCitPayment(args: {
             plan: fresh.plan,
             purpose: fresh.purpose,
             seats: fresh.seats,
-            rrn: null,
+            rrn: facts.rrn,
             approval: facts.approvalCode,
             cardLast4: facts.cardLast4,
             cardNetwork: facts.cardBrand,
@@ -395,7 +403,7 @@ export async function completeCitPayment(args: {
           purpose: fresh.purpose,
           overageFeature: fresh.overageFeature,
           seats: fresh.seats,
-          rrn: null,
+          rrn: facts.rrn,
           approval: facts.approvalCode,
           cardLast4: facts.cardLast4,
           cardNetwork: facts.cardBrand,
