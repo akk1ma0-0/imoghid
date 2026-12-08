@@ -155,6 +155,35 @@ describe("SINGLE_ACCESS через CyberSource (БД)", { skip: !enabled && "DB_
     await prisma.user.update({ where: { id: userId }, data: { plan: null } });
   });
 
+  it("OVERAGE после подъёма до 10 MDL: Basic cadastru 10, HUB dosar 10, HUB cadastru — доплаты нет (безлимит)", async () => {
+    const { resolvePaymentIntent } = await import("@/lib/payment-intent");
+    const amountOf = async (feature: string) => {
+      const r = await resolvePaymentIntent(userId, { purpose: "OVERAGE", feature });
+      return r.ok ? r.intent.amount : r.status;
+    };
+    await prisma.user.update({ where: { id: userId }, data: { plan: "BASIC" } });
+    assert.equal(await amountOf("CADASTRU_CHECK"), 10);
+    await prisma.user.update({ where: { id: userId }, data: { plan: "HUB" } });
+    assert.equal(await amountOf("DOSAR_ANALYSIS"), 10);
+    assert.equal(await amountOf("CADASTRU_CHECK"), 400); // HUB cadastru безлимит — доплаты нет
+    await prisma.user.update({ where: { id: userId }, data: { plan: null } });
+  });
+
+  it("интент меньше 10 MDL → отказ 400 «Suma minimă de plată este 10 MDL.» (единый выход resolvePaymentIntent)", async () => {
+    const { resolvePaymentIntent } = await import("@/lib/payment-intent");
+    const { OVER_LIMIT_FEE_MDL } = await import("@/lib/plan-limits");
+    const saved = OVER_LIMIT_FEE_MDL.BASIC.CADASTRU_CHECK;
+    OVER_LIMIT_FEE_MDL.BASIC.CADASTRU_CHECK = 5; // как было до 2026-12-08
+    try {
+      await prisma.user.update({ where: { id: userId }, data: { plan: "BASIC" } });
+      const r = await resolvePaymentIntent(userId, { purpose: "OVERAGE", feature: "CADASTRU_CHECK" });
+      assert.deepEqual(r, { ok: false, status: 400, message: "Suma minimă de plată este 10 MDL." });
+    } finally {
+      OVER_LIMIT_FEE_MDL.BASIC.CADASTRU_CHECK = saved;
+      await prisma.user.update({ where: { id: userId }, data: { plan: null } });
+    }
+  });
+
   it("PENDING: платёж создан, оплаты нет → грантов нет", async () => {
     const p = await newPayment();
     assert.equal(p.status, "PENDING");

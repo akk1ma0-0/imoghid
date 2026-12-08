@@ -1,7 +1,7 @@
 import type { PaymentPurpose, SubscriptionPlan, UsageFeature } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
-import { isPayablePlan, PLAN_PRICING } from "@/lib/payments";
+import { isPayablePlan, minAmountError, PLAN_PRICING } from "@/lib/payments";
 import { AGENCY_MIN_SEATS, AGENCY_SEAT_FEE_MDL, overageFeeMdl, SINGLE_ACCESS_FEE_MDL } from "@/lib/plan-limits";
 import { isOverageFeature } from "@/lib/one-time-payments";
 import { paymentDescription } from "@/lib/payment-description";
@@ -29,10 +29,18 @@ export type PaymentIntent = {
 
 export type IntentResult = { ok: true; intent: PaymentIntent } | { ok: false; status: number; message: string };
 
-export async function resolvePaymentIntent(
-  userId: string,
-  input: { purpose?: unknown; plan?: unknown; seats?: unknown; takeOwnerSeat?: unknown; feature?: unknown },
-): Promise<IntentResult> {
+type IntentInput = { purpose?: unknown; plan?: unknown; seats?: unknown; takeOwnerSeat?: unknown; feature?: unknown };
+
+// Единственный выход: любой успешный интент проходит проверку минимальной суммы платежа (10 MDL,
+// требование банка) — новая ветка не может её обойти. Меньше минимума → 400 по-румынски.
+export async function resolvePaymentIntent(userId: string, input: IntentInput): Promise<IntentResult> {
+  const r = await resolveIntent(userId, input);
+  if (!r.ok) return r;
+  const minErr = minAmountError(r.intent.amount);
+  return minErr ? { ok: false, status: 400, message: minErr } : r;
+}
+
+async function resolveIntent(userId: string, input: IntentInput): Promise<IntentResult> {
   if (input.purpose === "SUBSCRIPTION") {
     if (!isPayablePlan(input.plan)) return { ok: false, status: 400, message: "Plan invalid." };
     const block = await personalPlanPurchaseBlock(userId);

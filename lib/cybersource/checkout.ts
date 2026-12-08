@@ -15,6 +15,7 @@ import { buildBillTo, type BillTo } from "@/lib/cybersource/bill-to";
 import { csRequest, CsTransportError, safePathId } from "@/lib/cybersource/client";
 import { transactionFactsOf, type TxnFacts } from "@/lib/cybersource/cit-validation";
 import { buildTargetOrigins, extraExplicitOrigins } from "@/lib/cybersource/target-origins";
+import { minAmountError } from "@/lib/payments";
 
 // targetOrigin страницы оплаты. Unified Checkout принимает ровно один origin на сессию (с двумя
 // форма падает с UNUSED_TARGET_ORIGINS), поэтому массив содержит один элемент. Preview: origin
@@ -53,6 +54,16 @@ export type CaptureContextArgs = {
   billTo?: BillTo;
 };
 
+// Сумма сессии допустима: 0.00 — только проверка карты (AUTH, Account Verification, под минимум не
+// подпадает); любая другая — не меньше минимальной суммы платежа (10 MDL, требование банка).
+// null — можно, иначе код причины (сессия не создаётся, запрос в CyberSource не уходит).
+export function captureContextAmountError(args: Pick<CaptureContextArgs, "amount" | "currency" | "type">): string | null {
+  const n = Number(args.amount);
+  if (!/^\d+\.\d{2}$/.test(args.amount) || !Number.isFinite(n)) return "AMOUNT_INVALID";
+  if (n === 0) return args.type === "AUTH" ? null : "ZERO_AMOUNT_NOT_AUTH";
+  return minAmountError(n, args.currency) ? "AMOUNT_BELOW_MIN" : null;
+}
+
 // Тело POST /uc/v1/sessions. Чистая функция — проверяется тестом (без сети).
 export function captureContextBody(args: CaptureContextArgs, targetOrigins: string[]): Record<string, unknown> {
   const storeCard = args.storeCard !== false;
@@ -86,6 +97,8 @@ export function captureContextBody(args: CaptureContextArgs, targetOrigins: stri
 }
 
 export async function createCaptureContext(args: CaptureContextArgs): Promise<CaptureContextResult> {
+  const amountErr = captureContextAmountError(args);
+  if (amountErr) return { ok: false, httpStatus: 0, reason: amountErr };
   const targetOrigins = ucTargetOrigins();
   if (targetOrigins.length === 0) return { ok: false, httpStatus: 0, reason: "CS_UC_TARGET_ORIGINS not set" };
   try {

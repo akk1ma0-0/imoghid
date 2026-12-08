@@ -199,6 +199,9 @@ describe("тексты страниц v2", () => {
     assert.match(faq, new RegExp(`O accesare \\(${SINGLE_ACCESS_FEE_MDL} MDL`));
     const f = OVER_LIMIT_FEE_MDL;
     assert.match(line("Peste limită"), new RegExp(`Basic ${f.BASIC.DOSAR_ANALYSIS} MDL, Pro ${f.PRO.DOSAR_ANALYSIS} MDL, HUB ${f.HUB.DOSAR_ANALYSIS} MDL.*Basic \\(${f.BASIC.CADASTRU_CHECK} MDL\\)`));
+    // Минимум платежа 10 MDL (требование банка): доплат по 5 MDL в текстах больше нет.
+    assert.match(line("Peste limită"), /Basic 15 MDL, Pro 10 MDL, HUB 10 MDL\) și verificarea cadastrală pe Basic \(10 MDL\)/);
+    assert.doesNotMatch(line("Peste limită"), /\b5 MDL/);
   });
   it("тарифная страница: «20 simultan», строка про автопродление", () => {
     const s = read("app/app/pending/PendingTariffs.tsx");

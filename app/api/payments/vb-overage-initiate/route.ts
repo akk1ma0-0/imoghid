@@ -4,7 +4,7 @@ import type { UsageFeature } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/transaction-auth";
 import { checkServiceConsent, recordOneTimeConsent } from "@/lib/service-consent";
-import { generateOrder } from "@/lib/payments";
+import { generateOrder, minAmountError } from "@/lib/payments";
 import { payerSnapshot } from "@/lib/payer-snapshot";
 import { paymentDescription } from "@/lib/payment-description";
 import { overageFeeMdl } from "@/lib/plan-limits";
@@ -60,6 +60,8 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+  const minErr = minAmountError(fee); // минимум 10 MDL (требование банка)
+  if (minErr) return NextResponse.json({ error: minErr }, { status: 400 });
   const amount = formatAmount(fee);
 
   // Уникальный ORDER (одна повторная попытка на коллизию). purpose=OVERAGE → callback НЕ

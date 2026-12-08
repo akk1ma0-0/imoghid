@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/transaction-auth";
 import { checkServiceConsent, recordOneTimeConsent } from "@/lib/service-consent";
-import { isPayablePlan, planAmount, generateOrder, PLAN_PRICING } from "@/lib/payments";
+import { isPayablePlan, planAmount, generateOrder, minAmountError, PLAN_PRICING } from "@/lib/payments";
 import { payerSnapshot } from "@/lib/payer-snapshot";
 import { paymentDescription } from "@/lib/payment-description";
 import { buildPaymentFormHtml, formatAmount, vbConfig } from "@/lib/vb-egateway";
@@ -69,6 +69,8 @@ export async function POST(request: Request) {
   });
   if (!user) return NextResponse.json({ error: "Utilizator negăsit." }, { status: 404 });
 
+  const minErr = minAmountError(planAmount(planRaw)); // минимум 10 MDL (требование банка)
+  if (minErr) return blockedResponse(request, minErr, 400);
   const amount = formatAmount(planAmount(planRaw)); // сервер решает сумму, не клиент
 
   // Уникальный ORDER (одна повторная попытка на случай коллизии).

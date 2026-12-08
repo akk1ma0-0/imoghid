@@ -6,8 +6,21 @@
 //   Отмена — без возврата, доступ до конца оплаченного периода (запланированное уменьшение сохраняется).
 // Агентства VictoriaBank (без строки Subscription) сюда не попадают.
 import { AGENCY_MIN_SEATS } from "@/lib/plan-limits";
+import { MIN_AMOUNT_MDL } from "@/lib/payments";
 
-export const TOPUP_MIN_MDL = 10;
+// Минимум докупки — общий минимум платежа (требование банка).
+export const TOPUP_MIN_MDL = MIN_AMOUNT_MDL;
+
+// Договорная цена места (админ): сумма агентства не меньше минимума платежа даже при минимальном
+// числе мест (места можно сократить до AGENCY_MIN_SEATS) → цена ≥ ⌈10 / 3⌉ = 4 MDL.
+export const MIN_SEAT_PRICE_MDL = Math.ceil(MIN_AMOUNT_MDL / AGENCY_MIN_SEATS);
+
+export function agencyPriceError(seats: number, pricePerSeatMdl: number): string | null {
+  if (!Number.isInteger(pricePerSeatMdl) || pricePerSeatMdl < MIN_SEAT_PRICE_MDL || seats * pricePerSeatMdl < MIN_AMOUNT_MDL) {
+    return `Prețul pe loc trebuie să fie un număr întreg de cel puțin ${MIN_SEAT_PRICE_MDL} MDL (suma minimă de plată este ${MIN_AMOUNT_MDL} MDL).`;
+  }
+  return null;
+}
 // Верхняя граница числа мест в одной операции — защита от опечаток и переполнения сумм.
 export const MAX_AGENCY_SEATS = 1000;
 

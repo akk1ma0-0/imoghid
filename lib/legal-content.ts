@@ -103,7 +103,7 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "li",
-        "text": "Peste limită, unele funcții se pot plăti suplimentar: examinarea dosarului (Basic 15 MDL, Pro 10 MDL, HUB 5 MDL) și verificarea cadastrală pe Basic (5 MDL)."
+        "text": "Peste limită, unele funcții se pot plăti suplimentar: examinarea dosarului (Basic 15 MDL, Pro 10 MDL, HUB 10 MDL) și verificarea cadastrală pe Basic (10 MDL)."
       },
       {
         "t": "q",

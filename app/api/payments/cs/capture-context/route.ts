@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/transaction-auth";
-import { generateOrder, paymentCurrency } from "@/lib/payments";
+import { generateOrder, minAmountError, paymentCurrency } from "@/lib/payments";
 import { clientIp } from "@/lib/http-meta";
 import { payerSnapshot } from "@/lib/payer-snapshot";
 import { paymentDescription } from "@/lib/payment-description";
@@ -68,6 +68,10 @@ export async function POST(request: Request) {
   // Докупка мест: оплата сейчас — пропорция, согласие — на новую месячную сумму; платёж сразу
   // привязан к подписке (выдача мест — в cit.ts, биллинг ждёт её исхода).
   const currency = paymentCurrency();
+  // Оплата (сумма > 0) — не меньше 10 MDL (требование банка). Проверка карты на 0.00 идёт другими
+  // роутами (subscription/card) и здесь не встречается.
+  const minErr = minAmountError(intent.amount, currency);
+  if (minErr) return NextResponse.json({ error: minErr }, { status: 400 });
   const amount = intent.amount.toFixed(2);
   const consentAmount = intent.topup ? intent.topup.monthlyAmount : amount;
   // Сумма докупки считается по дням — на границе суток могла измениться после показа страницы.

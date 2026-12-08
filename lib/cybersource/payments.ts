@@ -13,21 +13,14 @@ import { paymentDescription } from "@/lib/payment-description";
 import { Prisma, type SubscriptionPlan } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
-import { generateOrder, paymentCurrency } from "@/lib/payments";
+import { assertMinAmount, generateOrder, paymentCurrency } from "@/lib/payments";
 import { csRequest, CsTransportError, safePathId } from "@/lib/cybersource/client";
 import { classifyResponse, OK_STATUSES, type CsOutcome } from "@/lib/cybersource/responses";
 
-// Минимальная сумма транзакции по контракту банка.
-export const MIN_AMOUNT_MDL = 10;
-
 const money = (amount: number) => amount.toFixed(2);
 
-function assertAmount(amount: number) {
-  if (!Number.isFinite(amount) || amount <= 0) throw new Error("Сумма должна быть положительной");
-  if (paymentCurrency() === "MDL" && amount < MIN_AMOUNT_MDL) {
-    throw new Error(`Сумма меньше минимальной (${MIN_AMOUNT_MDL} MDL)`);
-  }
-}
+// Минимальная сумма транзакции по контракту банка — общая константа (lib/payments.ts).
+const assertAmount = (amount: number) => assertMinAmount(amount);
 
 // Сетевой сбой/таймаут → исход неизвестен (не повторять без сверки).
 async function send(op: string, path: string, body: unknown, ok: readonly string[]): Promise<CsOutcome> {

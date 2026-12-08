@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { MIN_SEAT_PRICE_MDL } from "@/lib/agency-subscription-rules";
 
 type AdminUser = {
   id: string;
@@ -565,7 +566,7 @@ export function AdminPanel({
                 </div>
                 <div className="field-group" style={{ flex: "0 1 130px", margin: 0 }}>
                   <label style={{ fontSize: 12 }}>Preț/loc (MDL)</label>
-                  <input type="number" min={0} value={agPrice} onChange={(e) => setAgPrice(e.target.value)} />
+                  <input type="number" min={MIN_SEAT_PRICE_MDL} value={agPrice} onChange={(e) => setAgPrice(e.target.value)} />
                 </div>
                 <button className="btn solid" disabled={agBusy || !agEmail.trim()} onClick={createAgency}>
                   {agBusy ? "…" : "Creează / actualizează"}

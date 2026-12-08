@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/transaction-auth";
 import { checkServiceConsent, recordOneTimeConsent } from "@/lib/service-consent";
-import { generateOrder } from "@/lib/payments";
+import { generateOrder, minAmountError } from "@/lib/payments";
 import { payerSnapshot } from "@/lib/payer-snapshot";
 import { paymentDescription } from "@/lib/payment-description";
 import { SINGLE_ACCESS_FEE_MDL } from "@/lib/plan-limits";
@@ -37,6 +37,8 @@ export async function POST(request: Request) {
   });
   if (!user) return NextResponse.json({ error: "Utilizator negăsit." }, { status: 404 });
 
+  const minErr = minAmountError(SINGLE_ACCESS_FEE_MDL); // минимум 10 MDL (требование банка)
+  if (minErr) return NextResponse.json({ error: minErr }, { status: 400 });
   const amount = formatAmount(SINGLE_ACCESS_FEE_MDL);
 
   // Уникальный ORDER (одна повторная попытка на коллизию). purpose=SINGLE_ACCESS → callback
