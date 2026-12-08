@@ -5,10 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useDemo } from "@/app/contexts/DemoContext";
 import { DEMO_CADASTRU_RESULT } from "@/lib/demo-data";
+import { GeoBlocks } from "./GeoBlocks";
+import { onCadastruReset } from "@/lib/cadastru-reset";
 import {
   CAD_ERROR_TEXT,
-  CAD_FORMAT_EXAMPLE,
   CAD_NO_RIGHTS_DATA_TEXT,
+  CAD_SEARCH_PLACEHOLDER,
+  cadSearchHints,
   ENABLE_ADDRESS_SEARCH,
   isValidCadastralNumber,
 } from "@/lib/cadastru-config";
@@ -199,7 +202,19 @@ function Trace({ steps }: { steps: TraceStep[] }) {
   );
 }
 
+// Корень страницы: по событию сброса (клик по логотипу на этом экране, lib/cadastru-reset.ts) меняет
+// key экрана — всё состояние поднимается заново, идущие запросы отменяются в очистке эффектов. Без
+// перезагрузки страницы и без запросов к серверу.
 export default function CadastruPage() {
+  const [epoch, setEpoch] = useState(0);
+  useEffect(() => onCadastruReset(() => setEpoch((n) => n + 1)), []);
+  useEffect(() => {
+    if (epoch > 0) document.getElementById("search-input")?.focus();
+  }, [epoch]);
+  return <CadastruScreen key={epoch} />;
+}
+
+function CadastruScreen() {
   const router = useRouter();
   const { isDemoMode } = useDemo();
   const [query, setQuery] = useState("");
@@ -224,7 +239,15 @@ export default function CadastruPage() {
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [manualMode, setManualMode] = useState(false);
+  // Номер из успешного ответа проверки RBI (поле номера в карточке редактируемое — гео-блоки берут
+  // именно проверенный номер). null — проверки не было (ручной ввод, OCR, ошибка).
+  const [checkedCad, setCheckedCad] = useState<string | null>(null);
   const [ocrRawText, setOcrRawText] = useState<string | null>(null);
+  // Идущая проверка RBI: отменяется новой проверкой и при размонтировании (в т.ч. сброс по логотипу).
+  // Сервер, получивший запрос, доводит его до конца и списывает проверку как обычно — клиент лишь
+  // перестаёт ждать ответ; лимит при сбросе не возвращается.
+  const lookupAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => lookupAbort.current?.abort(), []);
   const [parseWarn, setParseWarn] = useState<string | null>(null);
 
   // Mod Demo — показываем готовую карточку результата (без реального поиска/OCR).
@@ -364,6 +387,7 @@ export default function CadastruPage() {
     setOverage(null);
     setManualMode(false);
     setResultSource(null);
+    setCheckedCad(null);
     setOcrRawText(null);
     setParseWarn(null);
     // Без адресного поиска принимается только кадастровый номер: невалидный формат ловим
@@ -375,11 +399,16 @@ export default function CadastruPage() {
     }
     setTrace([{ s: "run", title: "Recunosc datele introduse…" }]);
 
+    lookupAbort.current?.abort();
+    const ac = new AbortController();
+    lookupAbort.current = ac;
+
     let data: Record<string, unknown> | null = null;
     let ok = false;
     let status = 0;
     try {
       const r = await fetch("/api/cadastru/lookup", {
+        signal: ac.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: raw }),
@@ -390,8 +419,10 @@ export default function CadastruPage() {
     } catch {
       data = null;
     }
+    if (ac.signal.aborted) return;
 
     await new Promise((res) => setTimeout(res, 450));
+    if (ac.signal.aborted) return;
 
     if (!data) {
       setTrace(null);
@@ -417,6 +448,7 @@ export default function CadastruPage() {
       setTrace((data.trace as TraceStep[]) ?? null);
       setRecord({ cadastralNo: String(data.cadastralNo), record: data.record as CadRecord });
       setResultSource(data.source === "mock" ? "mock" : data.source === "demo" ? "demo" : "live");
+      if (data.source !== "demo") setCheckedCad(String(data.cadastralNo));
       return;
     }
     if (data.status === "picker") {
@@ -518,11 +550,8 @@ export default function CadastruPage() {
                 <input
                   id="search-input"
                   type="text"
-                  placeholder={
-                    ENABLE_ADDRESS_SEARCH
-                      ? "Adresă sau număr cadastral"
-                      : `ex. ${CAD_FORMAT_EXAMPLE}`
-                  }
+                  placeholder={ENABLE_ADDRESS_SEARCH ? "Adresă sau număr cadastral" : CAD_SEARCH_PLACEHOLDER}
+                  aria-describedby="search-hint"
                   style={{
                     flex: 1,
                     height: 54,
@@ -559,6 +588,12 @@ export default function CadastruPage() {
                 >
                   ✎ Verifică manual
                 </button>
+              </div>
+              {/* Постоянная подсказка формата — видна и во время ввода. */}
+              <div id="search-hint" style={{ fontSize: 12.5, color: "var(--ink3)", marginTop: 6, lineHeight: 1.5 }}>
+                {cadSearchHints().map((h) => (
+                  <div key={h}>{h}</div>
+                ))}
               </div>
             </div>
 
@@ -749,6 +784,13 @@ export default function CadastruPage() {
                     Creați dosarul ↓
                   </button>
                 </div>
+
+                {/* Гео-блоки (открытые данные) — под результатом RBI, грузятся по клику. */}
+                {resultSource === "demo" ? (
+                  <GeoBlocks cad={record.cadastralNo} demo />
+                ) : (
+                  checkedCad && !manualMode && <GeoBlocks key={checkedCad} cad={checkedCad} />
+                )}
               </div>
             )}
           </div>

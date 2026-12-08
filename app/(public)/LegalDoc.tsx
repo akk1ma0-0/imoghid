@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 
+import { logoHref } from "@/lib/brand-links";
 import { LEGAL_DOCS } from "@/lib/legal-content";
 import { legalSlug } from "@/lib/legal-slug";
 import { MERCHANT } from "@/lib/merchant";
@@ -58,7 +59,7 @@ export function LegalDoc({ docKey }: { docKey: keyof typeof LEGAL_DOCS }) {
         </div>
 
         <header className="legal-head">
-          <Link href="/" className="legal-brand" aria-label="Pagina principală">
+          <Link href={logoHref("public")} className="legal-brand" aria-label="Pagina principală">
             <div className="legal-logo">IG</div>
             <div>
               <span className="legal-mark">BiSeeTh</span>

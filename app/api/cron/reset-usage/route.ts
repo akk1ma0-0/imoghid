@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { currentPeriod } from "@/lib/plan-limits";
 import { CAD_CHECK_RETENTION_MONTHS } from "@/lib/cadastru-config";
 import { purgeAuditJournals } from "@/lib/audit-purge";
+import { purgeGeoCache } from "@/lib/geo/cache";
 
 // GET /api/cron/reset-usage — ежедневный сброс истёкших счётчиков использования (Vercel Cron).
 // Периоды у пользователей индивидуальны (откатной месяц от planActivatedAt), поэтому сброс —
@@ -67,8 +68,16 @@ export async function GET(request: Request) {
     console.error("[cron] reset-usage: audit purge failed", e instanceof Error ? e.message : e);
   }
 
+  // Кэш гео-блоков (geo_cache): строки, истёкшие больше 7 дней назад. Отдельный try.
+  let purgedGeo = 0;
+  try {
+    purgedGeo = await purgeGeoCache(now);
+  } catch (e) {
+    console.error("[cron] reset-usage: geo cache purge failed", e instanceof Error ? e.message : e);
+  }
+
   console.log(
-    `[cron] reset-usage: reset ${reset} expired usage counter(s), purged ${purgedChecks} old cadastru check(s), audit ${JSON.stringify(purgedAudit)}`,
+    `[cron] reset-usage: reset ${reset} expired usage counter(s), purged ${purgedChecks} old cadastru check(s), audit ${JSON.stringify(purgedAudit)}, geo cache ${purgedGeo}`,
   );
-  return NextResponse.json({ ok: true, reset, purgedChecks, purgedAudit, at: now.toISOString() });
+  return NextResponse.json({ ok: true, reset, purgedChecks, purgedAudit, purgedGeo, at: now.toISOString() });
 }

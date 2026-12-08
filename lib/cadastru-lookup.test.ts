@@ -102,6 +102,30 @@ describe("журнал кадастровых проверок", { skip: !enable
     assert.equal(await used(), u0 + 1);
   });
 
+  it("тайминги: резерв, коннектор, каждая попытка, пауза, журнал — только числа, без номера", async () => {
+    steps = [json(503, { error: { code: "UNREACHABLE" } }), OK];
+    const { newLookupTiming, lookupServerTiming } = await import("@/lib/cadastru-lookup");
+    const timing = newLookupTiming();
+    const lines: string[] = [];
+    const orig = console.info;
+    console.info = (...a: unknown[]) => void lines.push(a.map(String).join(" "));
+    try {
+      const out = await run({ userId, query: CAD, isDemo: false, timing });
+      assert.equal(out.kind, "record");
+    } finally {
+      console.info = orig;
+    }
+    assert.equal(timing.attempts.length, 2);
+    assert.ok(timing.connector >= timing.attempts[0] + timing.attempts[1]);
+    assert.ok(timing.pauses > 0, "пауза между повторами учтена");
+    assert.ok(timing.usage > 0 && timing.audit > 0 && timing.total >= timing.connector);
+    const header = lookupServerTiming(timing);
+    assert.match(header, /^total;dur=[\d.]+, usage;dur=[\d.]+, connector;dur=[\d.]+, attempt1;dur=[\d.]+, attempt2;dur=[\d.]+, pause;dur=[\d.]+, audit;dur=[\d.]+, release;dur=[\d.]+$/);
+    const log = lines.find((l) => l.includes('"evt":"cadastru_lookup"')) ?? "";
+    assert.match(log, /"t":\{"usage":/);
+    for (const secret of [CAD, CAD.replace(/\./g, ""), userId]) assert.equal(log.includes(secret) || header.includes(secret), false, secret);
+  });
+
   it("demo, picker и невалидный ввод: строки нет, коннектор не вызывается", async () => {
     steps = [OK];
     const n0 = (await rows()).length;

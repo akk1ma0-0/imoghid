@@ -1,0 +1,24 @@
+{
+ "type": "FeatureCollection",
+ "_note": "Урезано из ответа contestare (GetFeatureInfo в точке здания 01001100477.05, 07.12.2026): только публичные поля слоя; без контактов SCT, ссылок на формы и данных собственников.",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "S1.fid-test-1",
+   "geometry": null,
+   "properties": {
+    "html": "<p><b>BUN IMOBIL</b></p><details>\n <summary><strong>01001100477.05</strong></summary>\n <p>Data actualizării: 05.12.2026</p>\n <div class=\"eval\"><p><strong>Caracteristicile bunului imobil:</strong></p>\n <ul>\n    <li>Nr. Cadastral: <strong>01001100477.05</strong></li>\n    <li>Adresa/locul amplasării: <strong>mun. Chișinău, bd. Decebal 99/D</strong></li>\n    <li>Clasificator: <strong>Bloc cu apartamente</strong></li>\n    <li>Anul construcţiei: <strong>2021</strong></li>\n    <li>Numărul de etaje: <strong>11</strong></li>\n    <li>Starea blocului locativ: <strong>Satisfacatoare</strong></li>\n    <li>Gaz: <strong>Da</strong></li>\n    <li>Materialul pereţilor: <strong>piatra de calcar (cotelet)</strong></li>\n    <li>Apă: <strong>Centrala functioneaza</strong></li>\n    <li>Canalizare: <strong>Centrala functioneaza</strong></li>\n    <li>Complet electrificată: <strong>Nu</strong></li>\n </ul>\n<details>\n <summary><strong>01001100477.05.002</strong></summary>\n <ul>\n    <li>Adresa: <strong>mun. Chișinău, bd. Decebal 99/D, ap. 2</strong></li>\n    <li>Suprafața conform *RBI, m.p.: <strong>65.6</strong></li>\n    <li>Tipul încăperii: <strong>Apartament</strong></li>\n    <li>Etajul amplasării: <strong>1</strong></li>\n    <li>Ultimul etaj: <strong>Nu</strong></li>\n    <li>Valoarea estimată, lei: <strong>1 135 764</strong></li>\n </ul>\n</details>\n<details>\n <summary><strong>01001100477.05.039</strong></summary>\n <ul>\n    <li>Adresa: <strong>mun. Chișinău, bd. Decebal 99/D, ap. 39</strong></li>\n    <li>Suprafața conform *RBI, m.p.: <strong>45.4</strong></li>\n    <li>Tipul încăperii: <strong>Apartament</strong></li>\n    <li>Etajul amplasării: <strong>7</strong></li>\n    <li>Ultimul etaj: <strong>Nu</strong></li>\n    <li>Valoarea estimată, lei: <strong>862 233</strong></li>\n </ul>\n</details>\n<details>\n <summary><strong>01001100477.05.040</strong></summary>\n <ul>\n    <li>Adresa: <strong>mun. Chișinău, bd. Decebal 99/D, ap. 40</strong></li>\n    <li>Suprafața conform *RBI, m.p.: <strong>89.8</strong></li>\n    <li>Tipul încăperii: <strong>Apartament</strong></li>\n    <li>Etajul amplasării: <strong>7</strong></li>\n    <li>Ultimul etaj: <strong>Nu</strong></li>\n    <li>Valoarea estimată, lei: <strong>1 582 659</strong></li>\n </ul>\n</details>\n<details>\n <summary><strong>01001100477.05.041</strong></summary>\n <ul>\n    <li>Adresa: <strong>mun. Chișinău, bd. Decebal 99/D, ap. 41</strong></li>\n    <li>Suprafața conform *RBI, m.p.: <strong>68</strong></li>\n    <li>Tipul încăperii: <strong>Apartament</strong></li>\n    <li>Etajul amplasării: <strong>7</strong></li>\n    <li>Ultimul etaj: <strong>Nu</strong></li>\n    <li>Valoarea estimată, lei: <strong>1 234 539</strong></li>\n </ul>\n</details>\n</details>"
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "mv_t_gis_p_not_eval.fid-test-2",
+   "geometry": null,
+   "properties": {
+    "id": 135,
+    "codcadastral": "01001100477",
+    "html": "<p>Număr cadastral: <strong>01001100477</strong></p><p>Notă: Terenul nu face obiectul unei evaluări finalizate.</p>"
+   }
+  }
+ ]
+}

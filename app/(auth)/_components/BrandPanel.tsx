@@ -1,5 +1,8 @@
 // Левая брендовая панель для /login и /register.
 // Простая разметка без клиентской логики — переиспользуется обеими страницами.
+import Link from "next/link";
+
+import { logoHref } from "@/lib/brand-links";
 
 type Feature = string;
 
@@ -16,13 +19,13 @@ export function BrandPanel({
 }) {
   return (
     <div className="left">
-      <div className="logo">
+      <Link href={logoHref("public")} className="logo" aria-label="ImoGhid — pagina principală" style={{ textDecoration: "none", color: "inherit" }}>
         <div className="logo-icon">IG</div>
         <div>
           <div className="logo-name">ImoGhid</div>
           <span className="logo-sub">Platforma agentului imobiliar</span>
         </div>
-      </div>
+      </Link>
 
       <div className="brand-content">
         <div className="brand-tag">{tag}</div>

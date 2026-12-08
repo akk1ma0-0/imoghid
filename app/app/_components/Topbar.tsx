@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 
+import { logoHref } from "@/lib/brand-links";
+import { requestCadastruReset, shouldResetOnLogoClick } from "@/lib/cadastru-reset";
 import { InfoMenu } from "./InfoMenu";
 import { NotifBell } from "./NotifBell";
 
@@ -36,13 +38,25 @@ export function Topbar() {
 
   return (
     <header className="topbar">
-      <div className="logo">
+      <Link
+        href={logoHref("app")}
+        className="logo"
+        aria-label="ImoGhid — Verificare imobil"
+        style={{ textDecoration: "none", color: "inherit" }}
+        onClick={(e) => {
+          // На самом экране Verificare imobil — сброс экрана вместо навигации на тот же URL.
+          if (!shouldResetOnLogoClick(pathname, e)) return;
+          e.preventDefault();
+          requestCadastruReset();
+          window.scrollTo({ top: 0 });
+        }}
+      >
         <div className="logo-icon">IG</div>
         <div>
           <div className="logo-name">ImoGhid</div>
           <span className="logo-sub">Platforma agentului imobiliar · Moldova</span>
         </div>
-      </div>
+      </Link>
       <nav className="nav">
         <Link href="/app/cadastru" className={`nav-btn${onCadastru ? " active" : ""}`}>
           <span className="nav-ic" aria-hidden>🔍</span>
