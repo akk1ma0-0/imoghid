@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { Recaptcha, recaptchaEnabled, type RecaptchaHandle } from "@/components/Recaptcha";
+
 import { recurringConsentText, RETURN_POLICY_HREF, SERVICE_CONSENT_VERSION } from "@/lib/recurring-consent";
 import { ServiceConsentLabel } from "@/components/ServiceConsentLabel";
 
@@ -55,6 +57,8 @@ export function CheckoutClient(props: {
   const [phase, setPhase] = useState<"consent" | "loading" | "card" | "verifying" | "error">("consent");
   const [message, setMessage] = useState<string | null>(null);
   const ucRef = useRef<{ client?: UcClient; checkout?: UcCheckout }>({});
+  const captcha = useRef<RecaptchaHandle>(null);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
 
   useEffect(
     () => () => {
@@ -96,7 +100,7 @@ export function CheckoutClient(props: {
   }
 
   async function start() {
-    if (!terms || (!oneTime && !recurring)) return;
+    if (!terms || (!oneTime && !recurring) || (recaptchaEnabled && !captchaToken)) return;
     setPhase("loading");
     setMessage(null);
     try {
@@ -109,8 +113,10 @@ export function CheckoutClient(props: {
           agreedToTerms: true,
           ...(oneTime ? {} : { agreedToRecurring: true, consentVersion: props.consentVersion }),
           serviceConsentVersion: SERVICE_CONSENT_VERSION,
+          ...(captchaToken ? { recaptchaToken: captchaToken } : {}),
         }),
       });
+      captcha.current?.reset(); // токен одноразовый — после любого ответа сервера
       const data = (await r.json().catch(() => null)) as
         | { paymentId: string; captureContext: string; clientLibrary: string; clientLibraryIntegrity: string; error?: string }
         | null;
@@ -159,8 +165,9 @@ export function CheckoutClient(props: {
             </label>
           )}
 
+          {phase === "consent" && <Recaptcha ref={captcha} onToken={setCaptchaToken} />}
           {phase === "consent" && (
-            <button className="btn solid" style={{ width: "100%", justifyContent: "center" }} disabled={!terms || (!oneTime && !recurring)} onClick={start}>
+            <button className="btn solid" style={{ width: "100%", justifyContent: "center" }} disabled={!terms || (!oneTime && !recurring) || (recaptchaEnabled && !captchaToken)} onClick={start}>
               Continuă spre plată →
             </button>
           )}

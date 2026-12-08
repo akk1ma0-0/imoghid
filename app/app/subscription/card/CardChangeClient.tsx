@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { Recaptcha, recaptchaEnabled, type RecaptchaHandle } from "@/components/Recaptcha";
 import { recurringConsentText } from "@/lib/recurring-consent";
 
 // Смена карты через Unified Checkout v1: проверка новой карты без списания (0.00) с 3-D Secure.
@@ -33,6 +34,8 @@ export function CardChangeClient(props: { amount: string; currency: string; cons
   const [phase, setPhase] = useState<"consent" | "loading" | "card" | "verifying" | "error">("consent");
   const [message, setMessage] = useState<string | null>(null);
   const ucRef = useRef<{ client?: UcClient; checkout?: UcCheckout }>({});
+  const captcha = useRef<RecaptchaHandle>(null);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
 
   useEffect(
     () => () => {
@@ -72,15 +75,16 @@ export function CardChangeClient(props: { amount: string; currency: string; cons
   }
 
   async function start() {
-    if (!recurring) return;
+    if (!recurring || (recaptchaEnabled && !captchaToken)) return;
     setPhase("loading");
     setMessage(null);
     try {
       const r = await fetch(props.captureUrl ?? "/api/subscription/card/capture-context", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agreedToRecurring: true, consentVersion: props.consentVersion }),
+        body: JSON.stringify({ agreedToRecurring: true, consentVersion: props.consentVersion, ...(captchaToken ? { recaptchaToken: captchaToken } : {}) }),
       });
+      captcha.current?.reset(); // токен одноразовый — после любого ответа сервера
       const data = (await r.json().catch(() => null)) as
         | { paymentId: string; captureContext: string; clientLibrary: string; clientLibraryIntegrity: string; error?: string }
         | null;
@@ -115,8 +119,9 @@ export function CardChangeClient(props: { amount: string; currency: string; cons
             <input type="checkbox" checked={recurring} disabled={phase !== "consent"} onChange={(e) => setRecurring(e.target.checked)} style={{ marginTop: 2 }} />
             <span>{recurringConsentText(props.amount, props.currency)}</span>
           </label>
+          {phase === "consent" && <Recaptcha ref={captcha} onToken={setCaptchaToken} />}
           {phase === "consent" && (
-            <button className="btn solid" style={{ width: "100%", justifyContent: "center" }} disabled={!recurring} onClick={start}>
+            <button className="btn solid" style={{ width: "100%", justifyContent: "center" }} disabled={!recurring || (recaptchaEnabled && !captchaToken)} onClick={start}>
               Continuă →
             </button>
           )}
