@@ -11,10 +11,27 @@
 //   заголовок:  signature: keyid="…", algorithm="HmacSHA256", headers="…", signature="…".
 // ⚠️ CyberSource выводит HTTP Signature из обращения к марту 2027 (переход на JWT).
 //
+// Режим JWT (CS_AUTH_MODE=jwt; по умолчанию — signature, поведение не меняется). Ключ типа
+// «REST – Certificate (P12)», подпись RS256 приватным ключом (PKCS8 PEM в CS_JWT_KEY_PEM_B64).
+// Состав сверен с «Construct Messages Using JSON Web Tokens» (developer.cybersource.com, JWT
+// message intro) и с исходником официального SDK cybersource-rest-client-node 0.0.79
+// (authentication/jwt/JWTSigToken.js, ApiClient.js):
+//   header:  alg=RS256, kid=<ключ из CS_JWT_KID>, typ=JWT;
+//   claims:  iat, exp (iat + 60 с; максимум по документации — 2 мин), jti (UUID v4), iss и
+//            v-c-merchant-id (= CS_MERCHANT_ID), v-c-jwt-version="2", request-host,
+//            request-method (нижний регистр), request-resource-path (путь с query, как уходит
+//            в запрос); для POST/PUT/PATCH — digest (base64 SHA-256 тела, без префикса) и
+//            digest-algorithm="SHA-256" (как в SDK; на странице документации — «digestAlgorithm»);
+//   заголовок: Authorization: Bearer <jwt>. Заголовки digest/date/signature/v-c-merchant-id
+//            в этом режиме не отправляются (документация: не поддерживаются).
+// Ключ, JWT и base64 не логируются; ошибка конфигурации — при первом запросе, без отката на signature.
+//
 // Секреты — только из env (CS_ENV, CS_MERCHANT_ID, CS_KEY_ID, CS_SHARED_SECRET). Тела
 // запросов/ответов не логируются: в лог попадают операция, HTTP-код, статус и id запроса.
 import crypto from "node:crypto";
 import https from "node:https";
+
+import { importPKCS8, SignJWT } from "jose";
 
 export type CsEnv = "test" | "production";
 
@@ -37,23 +54,119 @@ export class CsTransportError extends Error {
   }
 }
 
-export type CsConfig = { env: CsEnv; host: string; merchantId: string; keyId: string; sharedSecret: string };
+export type CsAuthMode = "signature" | "jwt";
+
+export type CsConfig = {
+  env: CsEnv;
+  host: string;
+  merchantId: string;
+  authMode: CsAuthMode;
+  // signature: keyId + sharedSecret; в режиме jwt — пустые.
+  keyId: string;
+  sharedSecret: string;
+  // jwt: kid и приватный ключ PKCS8 PEM (декодирован из base64); в режиме signature — пустые.
+  jwtKid: string;
+  jwtKeyPem: string;
+};
+
+// CS_AUTH_MODE: не задан/пустой → signature (прежнее поведение). Неизвестное значение — ошибка
+// конфигурации (а не тихий выбор режима).
+export function csAuthMode(): CsAuthMode {
+  const raw = (process.env.CS_AUTH_MODE ?? "").trim().toLowerCase();
+  if (raw === "" || raw === "signature") return "signature";
+  if (raw === "jwt") return "jwt";
+  throw new CsConfigError("CyberSource не настроен: CS_AUTH_MODE (допустимо signature или jwt)");
+}
+
+const PEM_PKCS8 = /^-----BEGIN PRIVATE KEY-----[\s\S]+-----END PRIVATE KEY-----\s*$/;
 
 export function csConfig(): CsConfig {
   const rawEnv = process.env.CS_ENV;
   const env: CsEnv | null = rawEnv === "production" ? "production" : rawEnv === "test" ? "test" : null;
+  const authMode = csAuthMode();
   const merchantId = process.env.CS_MERCHANT_ID ?? "";
   const keyId = process.env.CS_KEY_ID ?? "";
   const sharedSecret = process.env.CS_SHARED_SECRET ?? "";
+  const jwtKid = (process.env.CS_JWT_KID ?? "").trim();
+  const jwtKeyB64 = (process.env.CS_JWT_KEY_PEM_B64 ?? "").trim();
   const missing = [
     !env && "CS_ENV",
     !merchantId && "CS_MERCHANT_ID",
-    !keyId && "CS_KEY_ID",
-    !sharedSecret && "CS_SHARED_SECRET",
+    ...(authMode === "jwt"
+      ? [!jwtKeyB64 && "CS_JWT_KEY_PEM_B64", !jwtKid && "CS_JWT_KID"]
+      : [!keyId && "CS_KEY_ID", !sharedSecret && "CS_SHARED_SECRET"]),
   ].filter(Boolean);
   // Только имена переменных — значения в сообщения об ошибке не попадают.
   if (missing.length || !env) throw new CsConfigError(`CyberSource не настроен: ${missing.join(", ")}`);
-  return { env, host: HOSTS[env], merchantId, keyId, sharedSecret };
+  let jwtKeyPem = "";
+  if (authMode === "jwt") {
+    // Форма ключа проверяется сразу (без разбора): base64 от PKCS8 PEM. Само содержимое — в importJwtKey.
+    jwtKeyPem = Buffer.from(jwtKeyB64, "base64").toString("utf8");
+    if (!PEM_PKCS8.test(jwtKeyPem)) throw new CsConfigError("CyberSource не настроен: CS_JWT_KEY_PEM_B64 (ожидается base64 от PKCS8 PEM)");
+  }
+  return {
+    env,
+    host: HOSTS[env],
+    merchantId,
+    authMode,
+    keyId: authMode === "jwt" ? "" : keyId,
+    sharedSecret: authMode === "jwt" ? "" : sharedSecret,
+    jwtKid: authMode === "jwt" ? jwtKid : "",
+    jwtKeyPem,
+  };
+}
+
+// ── JWT (CS_AUTH_MODE=jwt) ──────────────────────────────────────────────────────────────────
+export const JWT_TTL_SECONDS = 60;
+
+type JwtKey = Awaited<ReturnType<typeof importPKCS8>>;
+let jwtKeyCache: { pem: string; key: JwtKey } | null = null;
+
+// Разбор приватного ключа — один раз на значение PEM. Любая ошибка jose → CsConfigError без
+// деталей (сообщения библиотеки могут содержать фрагменты ввода).
+async function importJwtKey(pem: string): Promise<JwtKey> {
+  if (jwtKeyCache?.pem === pem) return jwtKeyCache.key;
+  try {
+    const key = await importPKCS8(pem, "RS256");
+    jwtKeyCache = { pem, key };
+    return key;
+  } catch {
+    throw new CsConfigError("CyberSource не настроен: CS_JWT_KEY_PEM_B64 (ключ не читается как RSA PKCS8)");
+  }
+}
+
+// Токен для одного запроса (не кэшируется: digest и путь у каждого запроса свои).
+export async function buildJwtToken(input: {
+  method: HttpMethod;
+  host: string;
+  path: string; // путь с query-строкой, как он уходит в запрос
+  body: string; // для GET/DELETE игнорируется
+  merchantId: string;
+  kid: string;
+  key: JwtKey;
+  nowSeconds?: number;
+  jti?: string;
+}): Promise<string> {
+  const iat = input.nowSeconds ?? Math.floor(Date.now() / 1000);
+  const claims: Record<string, string | number> = {
+    ...(hasBody(input.method)
+      ? { digest: crypto.createHash("sha256").update(input.body, "utf8").digest("base64"), "digest-algorithm": "SHA-256" }
+      : {}),
+    iat,
+    exp: iat + JWT_TTL_SECONDS,
+    "request-host": input.host,
+    "request-resource-path": input.path,
+    "request-method": input.method.toLowerCase(),
+    iss: input.merchantId,
+    jti: input.jti ?? crypto.randomUUID(),
+    "v-c-jwt-version": "2",
+    "v-c-merchant-id": input.merchantId,
+  };
+  return new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: input.kid, typ: "JWT" }).sign(input.key);
+}
+
+export async function buildJwtAuthHeaders(input: Parameters<typeof buildJwtToken>[0]): Promise<Record<string, string>> {
+  return { host: input.host, authorization: `Bearer ${await buildJwtToken(input)}` };
 }
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -121,16 +234,26 @@ export async function csRequest(args: {
   const cfg = csConfig();
   const body = args.body === undefined ? "" : JSON.stringify(args.body);
   const headers: Record<string, string> = {
-    ...buildAuthHeaders({
-      method: args.method,
-      host: cfg.host,
-      path: args.path,
-      body,
-      merchantId: cfg.merchantId,
-      keyId: cfg.keyId,
-      sharedSecret: cfg.sharedSecret,
-      date: new Date().toUTCString(),
-    }),
+    ...(cfg.authMode === "jwt"
+      ? await buildJwtAuthHeaders({
+          method: args.method,
+          host: cfg.host,
+          path: args.path,
+          body,
+          merchantId: cfg.merchantId,
+          kid: cfg.jwtKid,
+          key: await importJwtKey(cfg.jwtKeyPem),
+        })
+      : buildAuthHeaders({
+          method: args.method,
+          host: cfg.host,
+          path: args.path,
+          body,
+          merchantId: cfg.merchantId,
+          keyId: cfg.keyId,
+          sharedSecret: cfg.sharedSecret,
+          date: new Date().toUTCString(),
+        })),
     accept: acceptFor(args.path),
     "user-agent": "imoghid-cs-client/1",
   };
