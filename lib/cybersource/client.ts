@@ -38,12 +38,22 @@
 // Сертификат — CS_MLE_REQUEST_CERT_PEM_B64 (base64 PEM, публичный). Нет/невалиден/просрочен —
 // запрос не уходит (без отката на открытое тело). Сертификат и JWE не логируются.
 //
+// Response MLE (CS_MLE_RESPONSE=true, только с CS_AUTH_MODE=jwt; по SDK связка с request MLE не
+// нужна). Ключ «REST – API Response MLE»: CS_MLE_RESPONSE_KID (Key ID) и CS_MLE_RESPONSE_KEY_PEM_B64
+// (PKCS8 PEM приватного ключа). Как в SDK (JWTSigToken.js, MLEUtility.js) и документации JWT:
+// KID передаётся CLAIM'ом `v-c-response-mle-kid` внутри JWT (не HTTP-заголовком) — для тех же
+// запросов, что шифруются request MLE; ответ приходит как {"encryptedResponse":"<JWE>"} и
+// расшифровывается нашим ключом (jose compactDecrypt, алгоритм из заголовка JWE — RSA-OAEP или
+// RSA-OAEP-256). Открытый ответ (ошибка шлюза, 401 по JWT) обрабатывается как раньше. Если ответ
+// не расшифровался, исход операции у CS неизвестен → CsTransportError("decrypt") → UNKNOWN и
+// сверка поиском (TSS-ответы не шифруются). Содержимое ответа и ключ не логируются.
+//
 // Секреты — только из env (CS_ENV, CS_MERCHANT_ID, CS_KEY_ID, CS_SHARED_SECRET). Тела
 // запросов/ответов не логируются: в лог попадают операция, HTTP-код, статус и id запроса.
 import crypto, { X509Certificate } from "node:crypto";
 import https from "node:https";
 
-import { CompactEncrypt, importPKCS8, SignJWT } from "jose";
+import { CompactEncrypt, compactDecrypt, importPKCS8, SignJWT } from "jose";
 
 export type CsEnv = "test" | "production";
 
@@ -59,7 +69,7 @@ export class CsConfigError extends Error {}
 // Сеть/таймаут: исход операции у CyberSource НЕИЗВЕСТЕН — не повторять, а сверять (search.ts).
 export class CsTransportError extends Error {
   constructor(
-    readonly kind: "timeout" | "network",
+    readonly kind: "timeout" | "network" | "decrypt",
     message: string,
   ) {
     super(message);
@@ -82,6 +92,10 @@ export type CsConfig = {
   // request MLE (CS_MLE_REQUEST=true): сертификат CyberSource PEM; иначе false и пустая строка.
   mleRequest: boolean;
   mleCertPem: string;
+  // response MLE (CS_MLE_RESPONSE=true): Key ID и приватный ключ PKCS8 PEM; иначе false и пустые строки.
+  mleResponse: boolean;
+  mleResponseKid: string;
+  mleResponseKeyPem: string;
 };
 
 // CS_AUTH_MODE: не задан/пустой → signature (прежнее поведение). Неизвестное значение — ошибка
@@ -102,6 +116,14 @@ export function csMleRequestEnabled(): boolean {
 }
 
 const PEM_CERT = /^-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----\s*$/;
+// CS_MLE_RESPONSE: не задан/пустой/false → выключено; true → включено; иное — ошибка конфигурации.
+export function csMleResponseEnabled(): boolean {
+  const raw = (process.env.CS_MLE_RESPONSE ?? "").trim().toLowerCase();
+  if (raw === "" || raw === "false") return false;
+  if (raw === "true") return true;
+  throw new CsConfigError("CyberSource не настроен: CS_MLE_RESPONSE (допустимо true или false)");
+}
+
 const PEM_PKCS8 = /^-----BEGIN PRIVATE KEY-----[\s\S]+-----END PRIVATE KEY-----\s*$/;
 
 export function csConfig(): CsConfig {
@@ -115,6 +137,11 @@ export function csConfig(): CsConfig {
   const jwtKeyB64 = (process.env.CS_JWT_KEY_PEM_B64 ?? "").trim();
   const mleRequest = csMleRequestEnabled();
   const mleCertB64 = (process.env.CS_MLE_REQUEST_CERT_PEM_B64 ?? "").trim();
+  const mleResponse = csMleResponseEnabled();
+  const mleRespKid = (process.env.CS_MLE_RESPONSE_KID ?? "").trim();
+  const mleRespKeyB64 = (process.env.CS_MLE_RESPONSE_KEY_PEM_B64 ?? "").trim();
+  // Response MLE работает только с JWT (как в SDK: «Response MLE is only supported in JWT auth type»).
+  if (mleResponse && authMode !== "jwt") throw new CsConfigError("CyberSource не настроен: CS_MLE_RESPONSE=true требует CS_AUTH_MODE=jwt");
   // Request MLE работает только с JWT (с HTTP Signature CyberSource его не поддерживает).
   if (mleRequest && authMode !== "jwt") throw new CsConfigError("CyberSource не настроен: CS_MLE_REQUEST=true требует CS_AUTH_MODE=jwt");
   const missing = [
@@ -124,6 +151,8 @@ export function csConfig(): CsConfig {
       ? [!jwtKeyB64 && "CS_JWT_KEY_PEM_B64", !jwtKid && "CS_JWT_KID"]
       : [!keyId && "CS_KEY_ID", !sharedSecret && "CS_SHARED_SECRET"]),
     mleRequest && !mleCertB64 && "CS_MLE_REQUEST_CERT_PEM_B64",
+    mleResponse && !mleRespKid && "CS_MLE_RESPONSE_KID",
+    mleResponse && !mleRespKeyB64 && "CS_MLE_RESPONSE_KEY_PEM_B64",
   ].filter(Boolean);
   // Только имена переменных — значения в сообщения об ошибке не попадают.
   if (missing.length || !env) throw new CsConfigError(`CyberSource не настроен: ${missing.join(", ")}`);
@@ -138,6 +167,11 @@ export function csConfig(): CsConfig {
     mleCertPem = Buffer.from(mleCertB64, "base64").toString("utf8");
     if (!PEM_CERT.test(mleCertPem)) throw new CsConfigError("CyberSource не настроен: CS_MLE_REQUEST_CERT_PEM_B64 (ожидается base64 от PEM сертификата)");
   }
+  let mleResponseKeyPem = "";
+  if (mleResponse) {
+    mleResponseKeyPem = Buffer.from(mleRespKeyB64, "base64").toString("utf8");
+    if (!PEM_PKCS8.test(mleResponseKeyPem)) throw new CsConfigError("CyberSource не настроен: CS_MLE_RESPONSE_KEY_PEM_B64 (ожидается base64 от PKCS8 PEM)");
+  }
   return {
     env,
     host: HOSTS[env],
@@ -149,6 +183,9 @@ export function csConfig(): CsConfig {
     jwtKeyPem,
     mleRequest,
     mleCertPem,
+    mleResponse,
+    mleResponseKid: mleResponse ? mleRespKid : "",
+    mleResponseKeyPem,
   };
 }
 
@@ -182,6 +219,7 @@ export async function buildJwtToken(input: {
   key: JwtKey;
   nowSeconds?: number;
   jti?: string;
+  responseMleKid?: string; // claim v-c-response-mle-kid: CyberSource зашифрует ответ этим ключом
 }): Promise<string> {
   const iat = input.nowSeconds ?? Math.floor(Date.now() / 1000);
   const claims: Record<string, string | number> = {
@@ -197,6 +235,7 @@ export async function buildJwtToken(input: {
     jti: input.jti ?? crypto.randomUUID(),
     "v-c-jwt-version": "2",
     "v-c-merchant-id": input.merchantId,
+    ...(input.responseMleKid ? { "v-c-response-mle-kid": input.responseMleKid } : {}),
   };
   return new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: input.kid, typ: "JWT" }).sign(input.key);
 }
@@ -300,6 +339,46 @@ export async function encryptRequestBody(plainBody: string, certPem: string, now
   return JSON.stringify({ encryptedRequest: jwe });
 }
 
+// ── Response MLE (CS_MLE_RESPONSE=true) ─────────────────────────────────────────────────────
+let mleRespKeyCache: { pem: string; key: crypto.KeyObject } | null = null;
+
+// Приватный ключ — KeyObject (а не CryptoKey из importPKCS8): подходит и для RSA-OAEP, и для
+// RSA-OAEP-256 (алгоритм берётся из заголовка JWE), как в SDK (crypto.createPrivateKey).
+function mleResponseKey(pem: string): crypto.KeyObject {
+  if (mleRespKeyCache?.pem === pem) return mleRespKeyCache.key;
+  try {
+    const key = crypto.createPrivateKey(pem);
+    if (key.asymmetricKeyType !== "rsa") throw new Error("not rsa");
+    mleRespKeyCache = { pem, key };
+    return key;
+  } catch {
+    throw new CsConfigError("CyberSource не настроен: CS_MLE_RESPONSE_KEY_PEM_B64 (ключ не читается как RSA PKCS8)");
+  }
+}
+
+// Ответ CyberSource {"encryptedResponse":"<JWE>"} → расшифрованный JSON-текст. Любой другой
+// ответ (открытый: ошибка шлюза, 401 по JWT, не-JSON) возвращается как есть. Ошибка расшифровки
+// → CsTransportError("decrypt") без содержимого ответа и ключа (исход операции у CS неизвестен).
+export async function decryptResponseText(text: string, keyPem: string): Promise<string> {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return text;
+  const keys = Object.keys(obj);
+  const enc = (obj as { encryptedResponse?: unknown }).encryptedResponse;
+  if (keys.length !== 1 || keys[0] !== "encryptedResponse" || typeof enc !== "string") return text;
+  const key = mleResponseKey(keyPem); // CsConfigError — ошибка настройки, не ответа
+  try {
+    const { plaintext } = await compactDecrypt(enc, key);
+    return new TextDecoder().decode(plaintext);
+  } catch {
+    throw new CsTransportError("decrypt", "response MLE: расшифровка не удалась");
+  }
+}
+
 export type CsResponse = {
   httpStatus: number;
   json: Record<string, unknown> | null; // null — пустое тело (204) или не JSON
@@ -321,7 +400,11 @@ export async function csRequest(args: {
   let body = args.body === undefined ? "" : JSON.stringify(args.body);
   // Request MLE: шифруем ДО подписи — digest в JWT считается по телу, которое уходит в сеть.
   // Ошибка сертификата = CsConfigError (fail-closed, открытого тела в сеть не отправляем).
-  if (cfg.mleRequest && body && isMleRequest(args.method, args.path)) body = await encryptRequestBody(body, cfg.mleCertPem);
+  const mleEligible = isMleRequest(args.method, args.path);
+  if (cfg.mleRequest && body && mleEligible) body = await encryptRequestBody(body, cfg.mleCertPem);
+  // Response MLE: для тех же запросов просим зашифровать ответ (claim JWT v-c-response-mle-kid).
+  const responseMle = cfg.mleResponse && mleEligible;
+  if (responseMle) mleResponseKey(cfg.mleResponseKeyPem); // ключ проверяем до отправки запроса
   const headers: Record<string, string> = {
     ...(cfg.authMode === "jwt"
       ? await buildJwtAuthHeaders({
@@ -332,6 +415,7 @@ export async function csRequest(args: {
           merchantId: cfg.merchantId,
           kid: cfg.jwtKid,
           key: await importJwtKey(cfg.jwtKeyPem),
+          ...(responseMle ? { responseMleKid: cfg.mleResponseKid } : {}),
         })
       : buildAuthHeaders({
           method: args.method,
@@ -380,6 +464,14 @@ export async function csRequest(args: {
     throw e;
   });
 
+  if (responseMle && raw.text) {
+    try {
+      raw.text = await decryptResponseText(raw.text, cfg.mleResponseKeyPem);
+    } catch (e) {
+      logCs({ op: args.op, http: raw.status, status: e instanceof CsTransportError ? e.kind : "error", requestId: null, correlationId: raw.correlationId, ms: Date.now() - started });
+      throw e;
+    }
+  }
   let json: Record<string, unknown> | null = null;
   if (raw.text) {
     try {
