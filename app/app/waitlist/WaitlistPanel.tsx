@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { signOut } from "next-auth/react";
+import { appSignOut } from "@/lib/app-sign-out";
 import { useDemo } from "@/app/contexts/DemoContext";
 
 type Locale = "ro" | "ru";
@@ -89,7 +89,7 @@ export function WaitlistPanel({ initialLocale }: { initialLocale: Locale }) {
             {t.demo}
           </button>
           <div>
-            <button className="btn" onClick={() => signOut({ callbackUrl: "/login" })}>
+            <button className="btn" onClick={() => appSignOut({ callbackUrl: "/login" })}>
               {t.logout}
             </button>
           </div>

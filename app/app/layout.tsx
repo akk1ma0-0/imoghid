@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import "./imoghid.css";
 import { auth } from "@/auth";
 import { Providers } from "@/components/Providers";
+import { CadastruSessionProvider } from "./cadastru/CadastruSessionProvider";
 import { Topbar } from "./_components/Topbar";
 import { DemoProvider } from "@/app/contexts/DemoContext";
 import { DemoBanner } from "./_components/DemoBanner";
@@ -77,6 +78,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       {fonts}
       <Providers>
         <DemoProvider>
+        <CadastruSessionProvider>
         <div className="ig-root">
           <DemoBanner />
           <Topbar />
@@ -84,6 +86,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <MerchantFooter className="app-footer" />
           <DemoTooltip />
         </div>
+        </CadastruSessionProvider>
         </DemoProvider>
       </Providers>
     </>

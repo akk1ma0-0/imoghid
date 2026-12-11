@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSession, signOut } from "next-auth/react";
+import { useSession } from "next-auth/react";
+import { appSignOut } from "@/lib/app-sign-out";
 
 export default function VerifyEmailPendingPage() {
   const { data: session } = useSession();
@@ -69,7 +70,7 @@ export default function VerifyEmailPendingPage() {
             {cooldown > 0 ? `Retrimiteți în ${cooldown}s` : busy ? "Se trimite…" : "Retrimite e-mailul"}
           </button>
           <div>
-            <button className="btn" onClick={() => signOut({ callbackUrl: "/login" })}>
+            <button className="btn" onClick={() => appSignOut({ callbackUrl: "/login" })}>
               Deconectați-vă
             </button>
           </div>

@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import { useDemo } from "@/app/contexts/DemoContext";
 import { DEMO_CADASTRU_RESULT } from "@/lib/demo-data";
 import { GeoBlocks } from "./GeoBlocks";
-import { onCadastruReset } from "@/lib/cadastru-reset";
+import { useCadastruSession } from "./CadastruSessionProvider";
+import { checkedCadOf, type LookupOutcome } from "@/lib/cadastru-session";
 import {
   CAD_ERROR_TEXT,
   CAD_NO_RIGHTS_DATA_TEXT,
@@ -202,21 +203,32 @@ function Trace({ steps }: { steps: TraceStep[] }) {
   );
 }
 
-// Корень страницы: по событию сброса (клик по логотипу на этом экране, lib/cadastru-reset.ts) меняет
-// key экрана — всё состояние поднимается заново, идущие запросы отменяются в очистке эффектов. Без
-// перезагрузки страницы и без запросов к серверу.
+// Корень страницы. Состояние проверки живёт в CadastruSessionProvider (app/app/layout.tsx): уход в другой
+// раздел его не сбрасывает и запрос не отменяет. Очистка — только кнопкой «Căutare nouă»: она чистит
+// память провайдера и sessionStorage и меняет key экрана (локальное состояние поднимается заново).
+// Клик по логотипу / иконке «Verificare imobil» ничего не сбрасывает. На сервер сброс ничего не шлёт.
 export default function CadastruPage() {
   const [epoch, setEpoch] = useState(0);
-  useEffect(() => onCadastruReset(() => setEpoch((n) => n + 1)), []);
+  const { store } = useCadastruSession();
   useEffect(() => {
     if (epoch > 0) document.getElementById("search-input")?.focus();
   }, [epoch]);
-  return <CadastruScreen key={epoch} />;
+  return (
+    <CadastruScreen
+      key={epoch}
+      onNewSearch={() => {
+        store.clear();
+        setEpoch((n) => n + 1);
+        window.scrollTo({ top: 0 });
+      }}
+    />
+  );
 }
 
-function CadastruScreen() {
+function CadastruScreen({ onNewSearch }: { onNewSearch: () => void }) {
   const router = useRouter();
   const { isDemoMode } = useDemo();
+  const { store, snap } = useCadastruSession();
   const [query, setQuery] = useState("");
   const [trace, setTrace] = useState<TraceStep[] | null>(null);
   const [record, setRecord] = useState<{ cadastralNo: string; record: CadRecord } | null>(null);
@@ -243,11 +255,9 @@ function CadastruScreen() {
   // именно проверенный номер). null — проверки не было (ручной ввод, OCR, ошибка).
   const [checkedCad, setCheckedCad] = useState<string | null>(null);
   const [ocrRawText, setOcrRawText] = useState<string | null>(null);
-  // Идущая проверка RBI: отменяется новой проверкой и при размонтировании (в т.ч. сброс по логотипу).
-  // Сервер, получивший запрос, доводит его до конца и списывает проверку как обычно — клиент лишь
-  // перестаёт ждать ответ; лимит при сбросе не возвращается.
-  const lookupAbort = useRef<AbortController | null>(null);
-  useEffect(() => () => lookupAbort.current?.abort(), []);
+  // Идущая проверка RBI НЕ отменяется при уходе со страницы: запрос ведёт CadastruSessionProvider
+  // (lib/cadastru-session.ts), сервер всё равно доводит его до конца и списывает проверку; результат
+  // ждёт в памяти провайдера и подхватывается при возврате (эффект ниже).
   const [parseWarn, setParseWarn] = useState<string | null>(null);
 
   // Mod Demo — показываем готовую карточку результата (без реального поиска/OCR).
@@ -399,63 +409,53 @@ function CadastruScreen() {
     }
     setTrace([{ s: "run", title: "Recunosc datele introduse…" }]);
 
-    lookupAbort.current?.abort();
-    const ac = new AbortController();
-    lookupAbort.current = ac;
+    // Запрос ведёт провайдер (не отменяется при уходе со страницы); результат подхватывает эффект ниже.
+    void store.run(raw);
+  }
 
-    let data: Record<string, unknown> | null = null;
-    let ok = false;
-    let status = 0;
-    try {
-      const r = await fetch("/api/cadastru/lookup", {
-        signal: ac.signal,
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: raw }),
-      });
-      ok = r.ok;
-      status = r.status;
-      data = await r.json();
-    } catch {
-      data = null;
-    }
-    if (ac.signal.aborted) return;
-
-    await new Promise((res) => setTimeout(res, 450));
-    if (ac.signal.aborted) return;
-
-    if (!data) {
+  // Применение результата проверки к локальному состоянию экрана (в т.ч. при возврате на страницу).
+  function applyOutcome(o: LookupOutcome) {
+    if (o.kind === "network") {
       setTrace(null);
       setFallback({ title: "Eroare de rețea", text: "Încercați din nou sau deschideți portalul manual." });
-      return;
-    }
-    // 402 = лимит исчерпан, доступна доплата sobre-limit. Поиск НЕ выполнен — предлагаем оплату.
-    if (status === 402 && data.overage) {
+    } else if (o.kind === "overage") {
       setTrace(null);
-      setOverage(data.overage as { feeMdl: number; feature: string });
-      return;
-    }
-    // Ошибка кадастра ({ status:"error", code, title, text }) или лимита (403/429: { error }).
-    if (!ok || data.status === "error") {
+      setOverage(o.overage);
+    } else if (o.kind === "error") {
       setTrace(null);
-      setFallback({
-        title: String(data.title ?? "Verificarea nu a putut fi efectuată"),
-        text: String(data.text ?? data.error ?? ""),
-      });
-      return;
-    }
-    if (data.status === "record") {
-      setTrace((data.trace as TraceStep[]) ?? null);
-      setRecord({ cadastralNo: String(data.cadastralNo), record: data.record as CadRecord });
-      setResultSource(data.source === "mock" ? "mock" : data.source === "demo" ? "demo" : "live");
-      if (data.source !== "demo") setCheckedCad(String(data.cadastralNo));
-      return;
-    }
-    if (data.status === "picker") {
-      setTrace((data.trace as TraceStep[]) ?? null);
-      setPicker({ building: data.building as Building, note: String(data.note) });
+      setFallback({ title: o.title, text: o.text });
+    } else if (o.kind === "record") {
+      setTrace(o.trace);
+      setRecord({ cadastralNo: o.cadastralNo, record: o.record as CadRecord });
+      setResultSource(o.source);
+      const c = checkedCadOf(o);
+      if (c) setCheckedCad(c);
+    } else {
+      setTrace(o.trace);
+      setPicker({ building: o.building, note: o.note });
     }
   }
+
+  // Подхват состояния провайдера: восстановленный номер, идущая проверка, готовый результат.
+  // Демо-режим не затрагивается (там своя готовая карточка).
+  const appliedOutcome = useRef<LookupOutcome | null>(null);
+  useEffect(() => {
+    if (isDemoMode) return;
+    if (snap.query) setQuery((q) => q || snap.query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap.restored, isDemoMode]);
+  useEffect(() => {
+    if (isDemoMode) return;
+    if (snap.phase === "loading") {
+      setQuery((q) => q || snap.query);
+      setTrace((t) => t ?? [{ s: "run", title: "Recunosc datele introduse…" }]);
+    } else if (snap.phase === "done" && snap.outcome && snap.outcome !== appliedOutcome.current) {
+      appliedOutcome.current = snap.outcome;
+      setQuery((q) => q || snap.query);
+      applyOutcome(snap.outcome);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap.phase, snap.outcome, isDemoMode]);
 
   function pickApt(b: Building, n: number) {
     setPicker(null);
@@ -559,7 +559,10 @@ function CadastruScreen() {
                     padding: "0 18px",
                   }}
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    store.setQuery(e.target.value);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") runLookup(query);
                   }}
@@ -588,6 +591,17 @@ function CadastruScreen() {
                 >
                   ✎ Verifică manual
                 </button>
+                {(query || trace || record || picker || fallback || overage || manualMode) && (
+                  <button
+                    id="new-search-btn"
+                    className="btn"
+                    type="button"
+                    style={{ whiteSpace: "nowrap", height: 54, padding: "0 18px", fontSize: 14 }}
+                    onClick={onNewSearch}
+                  >
+                    Căutare nouă
+                  </button>
+                )}
               </div>
               {/* Постоянная подсказка формата — видна и во время ввода. */}
               <div id="search-hint" style={{ fontSize: 12.5, color: "var(--ink3)", marginTop: 6, lineHeight: 1.5 }}>
@@ -789,7 +803,7 @@ function CadastruScreen() {
                 {resultSource === "demo" ? (
                   <GeoBlocks cad={record.cadastralNo} demo />
                 ) : (
-                  checkedCad && !manualMode && <GeoBlocks key={checkedCad} cad={checkedCad} />
+                  checkedCad && !manualMode && <GeoBlocks key={checkedCad} cad={checkedCad} openBlocks={snap.openBlocks} onOpenChange={store.setBlockOpen.bind(store)} />
                 )}
               </div>
             )}

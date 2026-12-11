@@ -387,14 +387,13 @@ function useBlockState(store: GeoPrefetchStore | null, block: GeoBlockId): Block
   return useSyncExternalStore(store ? store.subscribe : noopSubscribe, store ? () => store.get(block) : getIdle, getIdle);
 }
 
-function Block({ block, cad, demo, store }: { block: GeoBlockId; cad: string; demo: boolean; store: GeoPrefetchStore | null }) {
-  const [open, setOpen] = useState(false);
+function Block({ block, cad, demo, store, open, onToggle }: { block: GeoBlockId; cad: string; demo: boolean; store: GeoPrefetchStore | null; open: boolean; onToggle: (open: boolean) => void }) {
   const state = useBlockState(store, block);
   const meta = BLOCK_META[block];
 
   function toggle() {
     const next = !open;
-    setOpen(next);
+    onToggle(next);
     // Уже идущая предзагрузка подхватывается (без повторного запроса); иначе — одиночный запрос.
     if (next && store) store.ensure(block);
   }
@@ -439,7 +438,15 @@ function Block({ block, cad, demo, store }: { block: GeoBlockId; cad: string; de
   );
 }
 
-export function GeoBlocks({ cad, demo = false }: { cad: string; demo?: boolean }) {
+// openBlocks / onOpenChange — необязательны: страница проверки хранит открытые блоки в провайдере,
+// чтобы они переживали уход в другой раздел; без них блок хранит своё состояние сам.
+export function GeoBlocks({ cad, demo = false, openBlocks, onOpenChange }: { cad: string; demo?: boolean; openBlocks?: string[]; onOpenChange?: (block: string, open: boolean) => void }) {
+  const [localOpen, setLocalOpen] = useState<string[]>([]);
+  const opened = openBlocks ?? localOpen;
+  const setOpened = (block: string, open: boolean) => {
+    if (onOpenChange) onOpenChange(block, open);
+    else setLocalOpen((l) => (open ? [...l, block] : l.filter((b) => b !== block)));
+  };
   // Предзагрузка включённых блоков сразу после успешной проверки RBI (компонент монтируется только
   // тогда). Хранилище создаётся в эффекте — корректно и при двойном запуске эффектов в dev.
   // Смена номера / уход со страницы / сброс по логотипу → abort().
@@ -455,6 +462,13 @@ export function GeoBlocks({ cad, demo = false }: { cad: string; demo?: boolean }
     };
   }, [cad, demo]);
 
+  // После возврата на страницу уже раскрытые блоки (в т.ч. загружаемые по кнопке) подгружаются снова.
+  useEffect(() => {
+    if (!store) return;
+    for (const b of ORDER) if (opened.includes(b)) store.ensure(b);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store]);
+
   return (
     <div style={{ marginTop: 18 }}>
       <div style={{ fontSize: 13, fontWeight: 700, color: "var(--ink2)" }}>Date deschise despre teren</div>
@@ -462,7 +476,7 @@ export function GeoBlocks({ cad, demo = false }: { cad: string; demo?: boolean }
         Informație suplimentară din portaluri publice. Nu modifică datele din registru de mai sus.
       </div>
       {ORDER.map((b) => (
-        <Block key={b} block={b} cad={cad} demo={demo} store={store} />
+        <Block key={b} block={b} cad={cad} demo={demo} store={store} open={opened.includes(b)} onToggle={(o) => setOpened(b, o)} />
       ))}
     </div>
   );

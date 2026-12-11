@@ -4,7 +4,8 @@ import { ServiceConsentLabel, ServiceConsentVersionField } from "@/components/Se
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { signOut, useSession } from "next-auth/react";
+import { useSession } from "next-auth/react";
+import { appSignOut } from "@/lib/app-sign-out";
 import { useDemo } from "@/app/contexts/DemoContext";
 import { AGENCY_SEAT_FEE_MDL } from "@/lib/plan-limits";
 import { accessesAvailableText, singleAccessBreakdownText, type SingleAccessSummary } from "@/lib/single-access";
@@ -577,7 +578,7 @@ export function PendingTariffs({
           </button>
           <div>
             {isAuthenticated ? (
-              <button className="btn" onClick={() => signOut({ callbackUrl: "/login" })}>
+              <button className="btn" onClick={() => appSignOut({ callbackUrl: "/login" })}>
                 Deconectați-vă
               </button>
             ) : (

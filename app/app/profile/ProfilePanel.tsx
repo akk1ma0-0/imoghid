@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { signOut } from "next-auth/react";
+import { appSignOut } from "@/lib/app-sign-out";
 import { PasswordInput } from "@/components/PasswordInput";
 import type { PlanKind } from "@/lib/plan-display";
 import { fmtDateChisinau, planExpiryLabel } from "@/lib/date-chisinau";
@@ -146,7 +146,7 @@ export function ProfilePanel({ initial }: { initial: Initial }) {
       const r = await fetch("/api/user/logout-all-devices", { method: "POST" });
       if (!r.ok) throw new Error();
       // Текущая вкладка тоже выходит — часть «выйти отовсюду».
-      await signOut({ callbackUrl: "/login" });
+      await appSignOut({ callbackUrl: "/login" });
     } catch {
       setLogoutBusy(false);
       window.alert("Eroare. Încercați din nou.");
@@ -174,7 +174,7 @@ export function ProfilePanel({ initial }: { initial: Initial }) {
         window.alert(typeof d?.error === "string" ? d.error : "Eroare la ștergerea contului. Încercați din nou.");
         return;
       }
-      await signOut({ callbackUrl: "/login" });
+      await appSignOut({ callbackUrl: "/login" });
     } catch {
       setDelBusy(false);
       window.alert("Eroare la ștergerea contului. Încercați din nou.");
@@ -191,7 +191,7 @@ export function ProfilePanel({ initial }: { initial: Initial }) {
 
       <button
         className="btn"
-        onClick={() => signOut({ callbackUrl: "/login" })}
+        onClick={() => appSignOut({ callbackUrl: "/login" })}
         style={{ marginBottom: 16 }}
       >
         ↪ Ieșire din cont
