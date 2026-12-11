@@ -17,6 +17,7 @@ import {
   SERVICE_CONSENT_TEXT,
   SERVICE_CONSENT_VERSION,
 } from "@/lib/recurring-consent";
+import { MERCHANT_LEGAL_NAME_TEXT } from "@/lib/merchant";
 import { checkServiceConsent, csConsentError } from "@/lib/service-consent";
 
 const read = (p: string) => readFileSync(p, "utf8");
@@ -185,7 +186,7 @@ describe("тексты страниц v2", () => {
       assert.doesNotMatch(t, /provizoriu|de completat|\*\*|\b2 ani\b/, k);
       assert.match(t, /./);
     }
-    assert.match(allText("termeni"), /Data ultimei actualizări: 26\.11\.2026/);
+    assert.match(allText("termeni"), /Data ultimei actualizări: 11\.12\.2026/);
     assert.match(allText("confidentialitate"), /Data ultimei actualizări: 11\.12\.2026/);
   });
   it("FAQ: все вопросы раздела C и цифры планов = plan-limits", () => {
@@ -252,7 +253,7 @@ describe("reCAPTCHA: тексты и уведомление", () => {
     assert.ok(conf.includes("Date de plată și procesatori. La achitarea cu cardul, datele de plată (datele cardului și ale tranzacției) sunt prelucrate de B.C. „Victoriabank” S.A. (acceptator)"));
     assert.ok(conf.includes("Evidența plăților se păstrează 6 ani, conform obligației legale (contabilitate și fiscalitate)."));
     assert.ok(h2s("confidentialitate").includes("Protecție anti-fraudă (reCAPTCHA)"));
-    assert.ok(conf.includes("Protecție anti-fraudă (reCAPTCHA). Paginile de plată și de schimbare a cardului sunt protejate de serviciul Google reCAPTCHA (furnizor: Google Ireland Ltd. / Google LLC, SUA)"));
+    assert.ok(conf.includes("Paginile de plată și de schimbare a cardului sunt protejate de serviciul Google reCAPTCHA (furnizor: Google Ireland Ltd. / Google LLC, SUA)"));
     assert.ok(conf.includes("Pe paginile de plată folosim cookie-uri de securitate (Google reCAPTCHA), necesare pentru prevenirea fraudei; acestea se activează ca măsură strict necesară."));
     // черновики E2 и прежняя cookie-фраза удалены; старый абзац Victoriabank/CyberSource заменён
     assert.ok(!conf.includes("reCAPTCHA. Pentru protecția paginilor"));
@@ -304,5 +305,33 @@ describe("reCAPTCHA: уведомление E1 на страницах опла�
   });
   it("константы HUB: 450 за место, минимум 3", () => {
     assert.equal(AGENCY_SEAT_FEE_MDL, 450);
+  });
+});
+
+describe("правки юриста 11.12.2026 (вторая партия)", () => {
+  const conf = () => allText("confidentialitate");
+  it("Politică: PCI DSS, провайдеры, 195/2024 без 133/2011, жалоба в CNPDCP, абзац reCAPTCHA без повтора заголовка", () => {
+    const c = conf();
+    assert.ok(c.includes("Acestora li se transmit suma, moneda, numărul comenzii, numele și e-mailul plătitorului. Procesatorul de plăți este certificat conform standardului de securitate PCI DSS."));
+    assert.ok(!c.includes("Nu este necesar un consimțământ separat"));
+    assert.ok(c.includes("De asemenea, datele pot fi prelucrate de furnizori de servicii de găzduire (hosting) și de servicii tehnologice"));
+    assert.ok(c.includes("Datele introduse nu sunt utilizate pentru antrenarea modelelor de inteligență artificială."));
+    assert.ok(c.includes("Prelucrarea se efectuează în conformitate cu Legea nr. 195/2024 privind protecția datelor cu caracter personal și cu actele normative subsecvente."));
+    assert.ok(!c.includes("133/2011"));
+    assert.ok(c.includes("precum și dreptul de a-și retrage consimțământul și dreptul de a depune o plângere la Centrul Național pentru Protecția Datelor cu Caracter Personal."));
+    assert.ok(h2s("confidentialitate").includes("Protecție anti-fraudă (reCAPTCHA)"));
+    assert.ok(c.includes("Paginile de plată și de schimbare a cardului sunt protejate de serviciul Google reCAPTCHA"));
+    assert.ok(!c.includes("Protecție anti-fraudă (reCAPTCHA). "));
+  });
+  it("даты Politică и Termeni 11.12.2026; Despre: контакт info@biseeth.md", () => {
+    assert.ok(conf().includes("Data ultimei actualizări: 11.12.2026."));
+    assert.ok(allText("termeni").includes("Data ultimei actualizări: 11.12.2026."));
+    const d = allText("despre");
+    assert.ok(d.includes("Contact: info@biseeth.md.") && !/gmail/.test(d));
+  });
+  it("название компании „BLACKSPACE TECH” SRL в текстах и в шапке", () => {
+    assert.equal(MERCHANT_LEGAL_NAME_TEXT, "„BLACKSPACE TECH” SRL");
+    assert.ok(read("app/(public)/LegalDoc.tsx").includes("{MERCHANT_LEGAL_NAME_TEXT}"));
+    for (const k of ["despre", "confidentialitate", "termeni"] as const) assert.ok(!/BLACKSPACE TECH SRL/.test(allText(k)), k);
   });
 });

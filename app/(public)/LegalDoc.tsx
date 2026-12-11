@@ -4,7 +4,7 @@ import Link from "next/link";
 import { logoHref } from "@/lib/brand-links";
 import { LEGAL_DOCS } from "@/lib/legal-content";
 import { legalSlug } from "@/lib/legal-slug";
-import { MERCHANT } from "@/lib/merchant";
+import { MERCHANT, MERCHANT_LEGAL_NAME_TEXT } from "@/lib/merchant";
 import { MerchantFooter } from "@/components/MerchantFooter";
 
 // Перекрёстные ссылки между публичными документами.
@@ -67,7 +67,7 @@ export function LegalDoc({ docKey }: { docKey: keyof typeof LEGAL_DOCS }) {
           </Link>
           <p className="legal-letter">ImoGhid — Documente legale și informative</p>
           <p className="legal-meta">
-            BiSeeTh este o marcă comercială administrată de „{MERCHANT.legalName}”, IDNO{" "}
+            BiSeeTh este o marcă comercială administrată de {MERCHANT_LEGAL_NAME_TEXT}, IDNO{" "}
             {MERCHANT.idno} · Dezvoltată în colaborare cu Liudmila Popovscaia, expert în drept
             imobiliar.
           </p>

@@ -22,7 +22,7 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "p",
-        "text": "ImoGhid este un produs dezvoltat sub marca comercială BiSeeTh, de „BLACKSPACE TECH” SRL, în colaborare cu Liudmila Popovscaia, expert în drept imobiliar, care a contribuit la concepția juridică și funcțională a platformei. Contact: liudmila.popovscaia@gmail.com. Răspundem în maximum 36 de ore lucrătoare. Telefon de contact: +373 69 427 567. Program de suport: Luni–Vineri, 09:00–18:00 (ora Chișinău)."
+        "text": "ImoGhid este un produs dezvoltat sub marca comercială BiSeeTh, de „BLACKSPACE TECH” SRL, în colaborare cu Liudmila Popovscaia, expert în drept imobiliar, care a contribuit la concepția juridică și funcțională a platformei. Contact: info@biseeth.md. Răspundem în maximum 36 de ore lucrătoare. Telefon de contact: +373 69 427 567. Program de suport: Luni–Vineri, 09:00–18:00 (ora Chișinău)."
       }
     ]
   },
@@ -212,7 +212,7 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "p",
-        "text": "Prelucrarea se efectuează în conformitate cu Legea nr. 195/2024 privind protecția datelor cu caracter personal (de la data intrării în vigoare), iar până atunci cu Legea nr. 133/2011, precum și cu actele normative subsecvente."
+        "text": "Prelucrarea se efectuează în conformitate cu Legea nr. 195/2024 privind protecția datelor cu caracter personal și cu actele normative subsecvente."
       },
       {
         "t": "h2",
@@ -332,11 +332,11 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "p",
-        "text": "Datele pot fi prelucrate de furnizori care acționează la instrucțiunea operatorului. Pentru verificarea sarcinilor și interdicțiilor, numărul cadastral este transmis Agenției de Guvernare Electronică (AGE), în condițiile descrise mai sus. Nu vindem și nu comercializăm datele cu caracter personal."
+        "text": "Datele pot fi prelucrate de furnizori care acționează la instrucțiunea operatorului. Pentru verificarea sarcinilor și interdicțiilor, numărul cadastral este transmis Agenției de Guvernare Electronică (AGE), în condițiile descrise mai sus. Nu vindem și nu comercializăm datele cu caracter personal. De asemenea, datele pot fi prelucrate de furnizori de servicii de găzduire (hosting) și de servicii tehnologice, inclusiv pentru analiza automatizată a documentelor, care acționează exclusiv la instrucțiunea operatorului, în baza unor contracte care asigură confidențialitatea și securitatea datelor. În cazul în care furnizorii prelucrează datele în afara Republicii Moldova, transferul se realizează cu garanții adecvate, conform Legii nr. 195/2024. Datele introduse nu sunt utilizate pentru antrenarea modelelor de inteligență artificială."
       },
       {
         "t": "p",
-        "text": "Date de plată și procesatori. La achitarea cu cardul, datele de plată (datele cardului și ale tranzacției) sunt prelucrate de B.C. „Victoriabank” S.A. (acceptator) și de procesatorul de plăți CyberSource / Visa Acceptance Solutions. Datele complete ale cardului se introduc exclusiv în fereastra securizată a procesatorului și nu ajung la operator. Pentru debitarea recurentă, cardul poate fi salvat sub formă de token. Poate avea loc un transfer transfrontalier al datelor (în afara Republicii Moldova — UE/SUA), cu garanții adecvate asigurate de bancă și de procesator. Temeiul: executarea contractului. Evidența plăților se păstrează 6 ani, conform obligației legale (contabilitate și fiscalitate)."
+        "text": "Date de plată și procesatori. La achitarea cu cardul, datele de plată (datele cardului și ale tranzacției) sunt prelucrate de B.C. „Victoriabank” S.A. (acceptator) și de procesatorul de plăți CyberSource / Visa Acceptance Solutions. Acestora li se transmit suma, moneda, numărul comenzii, numele și e-mailul plătitorului. Procesatorul de plăți este certificat conform standardului de securitate PCI DSS. Datele complete ale cardului se introduc exclusiv în fereastra securizată a procesatorului și nu ajung la operator. Pentru debitarea recurentă, cardul poate fi salvat sub formă de token. Poate avea loc un transfer transfrontalier al datelor (în afara Republicii Moldova — UE/SUA), cu garanții adecvate asigurate de bancă și de procesator. Temeiul: executarea contractului. Evidența plăților se păstrează 6 ani, conform obligației legale (contabilitate și fiscalitate)."
       },
       {
         "t": "h2",
@@ -376,7 +376,7 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "p",
-        "text": "Protecție anti-fraudă (reCAPTCHA). Paginile de plată și de schimbare a cardului sunt protejate de serviciul Google reCAPTCHA (furnizor: Google Ireland Ltd. / Google LLC, SUA), pentru prevenirea fraudei și a acțiunilor automate. În acest scop, Google poate colecta și prelucra adresa IP, informații despre dispozitiv și browser, interacțiunea cu pagina și cookie-uri. Datele pot fi transferate către Google în afara Republicii Moldova, inclusiv în SUA, cu garanții adecvate. Temeiul: interesul legitim de a asigura securitatea plăților. Prelucrarea de către Google se realizează conform Politicii de confidențialitate (policies.google.com/privacy) și Condițiilor Google (policies.google.com/terms)."
+        "text": "Paginile de plată și de schimbare a cardului sunt protejate de serviciul Google reCAPTCHA (furnizor: Google Ireland Ltd. / Google LLC, SUA), pentru prevenirea fraudei și a acțiunilor automate. În acest scop, Google poate colecta și prelucra adresa IP, informații despre dispozitiv și browser, interacțiunea cu pagina și cookie-uri. Datele pot fi transferate către Google în afara Republicii Moldova, inclusiv în SUA, cu garanții adecvate. Temeiul: interesul legitim de a asigura securitatea plăților. Prelucrarea de către Google se realizează conform Politicii de confidențialitate (policies.google.com/privacy) și Condițiilor Google (policies.google.com/terms)."
       },
       {
         "t": "h2",
@@ -384,7 +384,7 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "p",
-        "text": "Persoana vizată are dreptul la informare, acces, rectificare, ștergere, restricționarea prelucrării, opoziție, portabilitate, dreptul de a nu fi supusă unei decizii bazate exclusiv pe prelucrarea automatizată, precum și dreptul de a-și retrage consimțământul."
+        "text": "Persoana vizată are dreptul la informare, acces, rectificare, ștergere, restricționarea prelucrării, opoziție, portabilitate, dreptul de a nu fi supusă unei decizii bazate exclusiv pe prelucrarea automatizată, precum și dreptul de a-și retrage consimțământul și dreptul de a depune o plângere la Centrul Național pentru Protecția Datelor cu Caracter Personal."
       },
       {
         "t": "p",
@@ -669,7 +669,7 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "p",
-        "text": "Termenii pot fi actualizați; versiunea în vigoare se publică în Aplicație. Data ultimei actualizări: 26.11.2026."
+        "text": "Termenii pot fi actualizați; versiunea în vigoare se publică în Aplicație. Data ultimei actualizări: 11.12.2026."
       },
       {
         "t": "h2",

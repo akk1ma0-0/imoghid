@@ -16,5 +16,9 @@ export const MERCHANT = {
   siteUrl: "https://imoghid.md",
 } as const;
 
+// Название для текстов и шапок страниц: „BLACKSPACE TECH” SRL (румынские кавычки вокруг названия, SRL снаружи).
+// В футере и чеке остаётся legalName без кавычек.
+export const MERCHANT_LEGAL_NAME_TEXT = "„BLACKSPACE TECH” SRL";
+
 // Одна строка реквизитов (для писем и компактных футеров).
 export const MERCHANT_LINE = `${MERCHANT.legalName} · IDNO ${MERCHANT.idno} · ${MERCHANT.address}`;
