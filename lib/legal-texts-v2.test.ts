@@ -335,3 +335,19 @@ describe("правки юриста 11.12.2026 (вторая партия)", () 
     for (const k of ["despre", "confidentialitate", "termeni"] as const) assert.ok(!/BLACKSPACE TECH SRL/.test(allText(k)), k);
   });
 });
+
+describe("info-content: закон о защите данных", () => {
+  it("только Legea nr. 195/2024, без 133/2011 и в legal-content, и в info-content", () => {
+    const info = read("lib/info-content.ts");
+    assert.ok(info.includes("Respectă protecția datelor (Legea nr. 195/2024)."));
+    assert.ok(!info.includes("133/2011"));
+    assert.ok(!read("lib/legal-content.ts").includes("133/2011"));
+  });
+  it("в румынских строках (в кавычках \"text\") нет кириллицы", () => {
+    for (const f of ["lib/legal-content.ts", "lib/info-content.ts"]) {
+      for (const line of read(f).split("\n")) {
+        if (/^\s*"text":/.test(line)) assert.ok(!/[Ѐ-ӿ]/.test(line), `${f}: ${line.slice(0, 80)}`);
+      }
+    }
+  });
+});

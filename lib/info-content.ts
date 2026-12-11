@@ -132,7 +132,7 @@ export const INFO_DOCS: Record<"lege" | "statut" | "acte", InfoBlock[]> =
     },
     {
       "t": "li",
-      "text": "Respectă protecția datelor (Legea nr. 133/2011, iar din 23.08.2026 — Legea nr. 195/2024)."
+      "text": "Respectă protecția datelor (Legea nr. 195/2024)."
     },
     {
       "t": "p",
