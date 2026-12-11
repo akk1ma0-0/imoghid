@@ -162,7 +162,7 @@ describe("тексты страниц v2", () => {
     assert.match(p, /Date de plată:/);
     assert.match(p, /Date de securitate și jurnal de audit/);
     assert.match(p, /CyberSource \/ Visa Acceptance Solutions/);
-    assert.match(p, /Victoriabank \(acquirer\)/);
+    assert.match(p, /„Victoriabank” S\.A\. \(acceptator\)/);
     assert.match(p, /transfer transfrontalier/);
     assert.match(p, new RegExp(`${PAYMENT_RETENTION_YEARS} ani de la data plății`));
     assert.match(p, /adresa IP și user-agent-ul, ca dovadă a acordului/);
@@ -174,7 +174,7 @@ describe("тексты страниц v2", () => {
     assert.match(p, /descrierea serviciului plătit, numărul comenzii, identificatorii tranzacției, numele, numărul de telefon și e-mailul plătitorului, precum și adresa IP de pe care a fost inițiată plata/);
     assert.match(p, /nu se actualizează la modificarea ulterioară a profilului/);
     assert.match(p, /La plățile lunare automate, efectuate fără participarea dumneavoastră, adresa IP nu se înregistrează\./);
-    assert.match(p, /Data ultimei actualizări: 26\.11\.2026/);
+    assert.match(p, /Data ultimei actualizări: 11\.12\.2026/);
     const t = allText("termeni");
     assert.match(t, /descrierea serviciului, numele, numărul de telefon și e-mailul plătitorului, adresa IP din momentul plății\) se păstrează 6 ani/);
     assert.ok(!/\(suma, data, tipul plății, e-mailul/.test(p + t), "старая формулировка не осталась");
@@ -186,11 +186,11 @@ describe("тексты страниц v2", () => {
       assert.match(t, /./);
     }
     assert.match(allText("termeni"), /Data ultimei actualizări: 26\.11\.2026/);
-    assert.match(allText("confidentialitate"), /Data ultimei actualizări: 26\.11\.2026/);
+    assert.match(allText("confidentialitate"), /Data ultimei actualizări: 11\.12\.2026/);
   });
   it("FAQ: все вопросы раздела C и цифры планов = plan-limits", () => {
     const faq = allText("faq");
-    for (const q of ["Se reînnoiește abonamentul automat?", "Cum anulez abonamentul?", "Pot primi banii înapoi?", "De ce trebuie să bifez caseta înainte de plată?", "Ce se întâmplă dacă debitarea este respinsă?", "Cum schimb cardul?", "Cum trec la alt plan?", "Cum funcționează abonamentul agenției?", "Cum șterg contul?"]) assert.ok(faq.includes(q), q);
+    for (const q of ["Abonamentul se reînnoiește automat? Cum îl anulez?", "Pot primi o rambursare?", "De ce trebuie să bifez caseta înainte de plată?", "Ce se întâmplă dacă debitarea este respinsă?", "Cum schimb cardul?", "Cum trec la alt plan?", "Cum funcționează abonamentul agenției?", "Cum șterg contul?"]) assert.ok(faq.includes(q), q);
     const line = (name: string) => LEGAL_DOCS.faq.blocks.find((b) => b.t === "li" && b.text.startsWith(name))!.text;
     const b = PLAN_LIMITS.BASIC, p = PLAN_LIMITS.PRO, h = PLAN_LIMITS.HUB;
     assert.match(line("Basic"), new RegExp(`cadastrală ${b.CADASTRU_CHECK}/lună.*dosarului ${b.DOSAR_ANALYSIS}/lună.*${b.OBIECTE_ACTIVE} de obiecte active simultan.*Creator Hub ${b.CREATOR_HUB}`));
@@ -247,13 +247,33 @@ describe("RecurringConsent.serviceTextVersion (DB)", { skip: process.env.DB_TEST
 });
 
 describe("reCAPTCHA: тексты и уведомление", () => {
-  it("E2 в Politică, E3 в Termeni, упоминание в разделе Cookie-uri, 6 лет в «Perioada de stocare»", () => {
+  it("тексты юриста 11.12.2026: Date de plată și procesatori, Protecție anti-fraudă, cookie, дата Politică; E3 в Termeni", () => {
     const conf = allText("confidentialitate");
-    assert.ok(conf.includes("reCAPTCHA. Pentru protecția paginilor de plată și de schimbare a cardului împotriva abuzurilor și a tranzacțiilor automate folosim serviciul Google reCAPTCHA."));
-    assert.ok(conf.includes("Temei: interesul legitim al Furnizorului și cerințele de securitate ale băncii (prevenirea fraudei)."));
-    assert.ok(conf.includes("Google reCAPTCHA, ca tehnologie necesară (securitate și prevenirea fraudei), fără posibilitate de refuz"));
+    assert.ok(conf.includes("Date de plată și procesatori. La achitarea cu cardul, datele de plată (datele cardului și ale tranzacției) sunt prelucrate de B.C. „Victoriabank” S.A. (acceptator)"));
+    assert.ok(conf.includes("Evidența plăților se păstrează 6 ani, conform obligației legale (contabilitate și fiscalitate)."));
+    assert.ok(h2s("confidentialitate").includes("Protecție anti-fraudă (reCAPTCHA)"));
+    assert.ok(conf.includes("Protecție anti-fraudă (reCAPTCHA). Paginile de plată și de schimbare a cardului sunt protejate de serviciul Google reCAPTCHA (furnizor: Google Ireland Ltd. / Google LLC, SUA)"));
+    assert.ok(conf.includes("Pe paginile de plată folosim cookie-uri de securitate (Google reCAPTCHA), necesare pentru prevenirea fraudei; acestea se activează ca măsură strict necesară."));
+    // черновики E2 и прежняя cookie-фраза удалены; старый абзац Victoriabank/CyberSource заменён
+    assert.ok(!conf.includes("reCAPTCHA. Pentru protecția paginilor"));
+    assert.ok(!conf.includes("fără posibilitate de refuz"));
+    assert.ok(!conf.includes("Victoriabank (acquirer)"));
     assert.ok(conf.includes("evidența plăților se păstrează 6 ani de la data plății). Ulterior"));
+    assert.ok(conf.includes("Data ultimei actualizări: 11.12.2026."));
     assert.ok(allText("termeni").includes("Paginile de plată sunt protejate de Google reCAPTCHA; se aplică Politica de confidențialitate și Termenii de utilizare Google."));
+  });
+
+  it("FAQ: вопросы «Cum se efectuează plata?» и «De ce apare reCAPTCHA la plată?» в конце страницы", () => {
+    const qs = LEGAL_DOCS.faq.blocks.filter((b) => b.t === "q").map((b) => b.text);
+    assert.deepEqual(qs.slice(-2), ["Cum se efectuează plata?", "De ce apare reCAPTCHA la plată?"]);
+    for (const old of ["Se reînnoiește abonamentul automat?", "Cum anulez abonamentul?", "Pot primi banii înapoi?"]) assert.ok(!qs.includes(old), old);
+    const i1 = qs.indexOf("Abonamentul se reînnoiește automat? Cum îl anulez?");
+    assert.ok(i1 >= 0 && qs[i1 + 1] === "Pot primi o rambursare?" && qs[i1 + 2] === "De ce trebuie să bifez caseta înainte de plată?");
+    assert.ok(allText("faq").includes("Puteți anula oricând din Profil → „Anulează abonamentul”; după anulare nu mai au loc debitări"));
+    assert.ok(allText("faq").includes("Rambursarea rămâne datorată în caz de neconformitate a serviciului sau de debitări duble/eronate."));
+    const faq = allText("faq");
+    assert.ok(faq.includes("Plata se face online, cu cardul bancar, printr-o fereastră securizată a procesatorului de plăți."));
+    assert.ok(faq.includes("Se aplică Politica de confidențialitate și Condițiile Google."));
   });
 });
 

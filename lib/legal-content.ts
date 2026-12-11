@@ -107,27 +107,19 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "q",
-        "text": "Se reînnoiește abonamentul automat?"
+        "text": "Abonamentul se reînnoiește automat? Cum îl anulez?"
       },
       {
         "t": "p",
-        "text": "Da. Cu bifarea acordului la plată, suma se debitează în fiecare lună de pe cardul salvat, cu o zi înainte de sfârșitul perioadei. Cu 3 zile înainte primiți un e-mail. Puteți anula oricând."
+        "text": "Da, abonamentele lunare se reînnoiesc automat de pe cardul salvat (token). Cu 3 zile înainte de debitare primiți un e-mail de reamintire. Puteți anula oricând din Profil → „Anulează abonamentul”; după anulare nu mai au loc debitări, iar accesul rămâne până la sfârșitul perioadei deja plătite."
       },
       {
         "t": "q",
-        "text": "Cum anulez abonamentul?"
+        "text": "Pot primi o rambursare?"
       },
       {
         "t": "p",
-        "text": "Profil, „Anulează abonamentul”. Nu se mai debitează nimic, iar accesul rămâne până la sfârșitul perioadei plătite. Până atunci puteți relua abonamentul."
-      },
-      {
-        "t": "q",
-        "text": "Pot primi banii înapoi?"
-      },
-      {
-        "t": "p",
-        "text": "Serviciul digital se furnizează imediat după plată, iar perioada deja plătită nu se returnează la anulare sau la schimbarea planului, cu excepția plăților efectuate din eroare (de ex. debitare dublă) și a cazurilor prevăzute de lege. Scrieți la info@biseeth.md; răspundem în 5 zile lucrătoare."
+        "text": "Serviciul este digital și începe imediat după achitare, cu acordul dvs. expres (caseta bifată la plată); de aceea perioada deja plătită nu se rambursează. Rambursarea rămâne datorată în caz de neconformitate a serviciului sau de debitări duble/eronate. Cererea se trimite la info@biseeth.md; răspundem în 5 zile lucrătoare. Detalii în Termeni și Condiții."
       },
       {
         "t": "q",
@@ -176,6 +168,22 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       {
         "t": "p",
         "text": "Profil, „Ștergeți contul”. Abonamentele se anulează, cardurile salvate se șterg, iar evidența plăților se păstrează 6 ani conform legii."
+      },
+      {
+        "t": "q",
+        "text": "Cum se efectuează plata?"
+      },
+      {
+        "t": "p",
+        "text": "Plata se face online, cu cardul bancar, printr-o fereastră securizată a procesatorului de plăți. Datele complete ale cardului se introduc doar în această fereastră și nu ajung la ImoGhid. Procesarea este asigurată de Victoriabank și de CyberSource (Visa Acceptance Solutions). Poate fi necesară confirmarea 3-D Secure a băncii dvs. Tarifele sunt în MDL și nu includ TVA."
+      },
+      {
+        "t": "q",
+        "text": "De ce apare reCAPTCHA la plată?"
+      },
+      {
+        "t": "p",
+        "text": "Paginile de plată sunt protejate de Google reCAPTCHA, pentru prevenirea fraudei și a acțiunilor automate. Se aplică Politica de confidențialitate și Condițiile Google."
       }
     ]
   },
@@ -328,19 +336,7 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "p",
-        "text": "Pentru procesarea plăților cu cardul, datele necesare plății (suma, moneda, identificatori ai tranzacției, e-mailul și numele plătitorului, datele cardului introduse în fereastra securizată) sunt prelucrate de:"
-      },
-      {
-        "t": "li",
-        "text": "Victoriabank (acquirer);"
-      },
-      {
-        "t": "li",
-        "text": "CyberSource / Visa Acceptance Solutions (procesator de plăți), cu infrastructură în Statele Unite ale Americii și Uniunea Europeană."
-      },
-      {
-        "t": "p",
-        "text": "Prin urmare, are loc un transfer transfrontalier de date. Acesta se efectuează în scopul executării contractului cu dvs. (procesarea plății) și cu garanțiile asigurate de bancă și de procesatorul de plăți, prin contractele și standardele de securitate aplicabile acestora (inclusiv PCI DSS). Nu este necesar un consimțământ separat pentru acest transfer."
+        "text": "Date de plată și procesatori. La achitarea cu cardul, datele de plată (datele cardului și ale tranzacției) sunt prelucrate de B.C. „Victoriabank” S.A. (acceptator) și de procesatorul de plăți CyberSource / Visa Acceptance Solutions. Datele complete ale cardului se introduc exclusiv în fereastra securizată a procesatorului și nu ajung la operator. Pentru debitarea recurentă, cardul poate fi salvat sub formă de token. Poate avea loc un transfer transfrontalier al datelor (în afara Republicii Moldova — UE/SUA), cu garanții adecvate asigurate de bancă și de procesator. Temeiul: executarea contractului. Evidența plăților se păstrează 6 ani, conform obligației legale (contabilitate și fiscalitate)."
       },
       {
         "t": "h2",
@@ -375,8 +371,12 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
         "text": "Aplicăm măsuri tehnice și organizatorice adecvate: control al accesului, criptare, jurnalizare, separarea mediilor, proceduri de gestionare a incidentelor."
       },
       {
+        "t": "h2",
+        "text": "Protecție anti-fraudă (reCAPTCHA)"
+      },
+      {
         "t": "p",
-        "text": "reCAPTCHA. Pentru protecția paginilor de plată și de schimbare a cardului împotriva abuzurilor și a tranzacțiilor automate folosim serviciul Google reCAPTCHA. Serviciul analizează date tehnice ale dispozitivului și ale navigării (inclusiv adresa IP, cookie-uri și interacțiunea cu pagina) pentru a deosebi utilizatorii de programele automate. Temei: interesul legitim al Furnizorului și cerințele de securitate ale băncii (prevenirea fraudei). Se aplică Politica de confidențialitate și Termenii de utilizare Google."
+        "text": "Protecție anti-fraudă (reCAPTCHA). Paginile de plată și de schimbare a cardului sunt protejate de serviciul Google reCAPTCHA (furnizor: Google Ireland Ltd. / Google LLC, SUA), pentru prevenirea fraudei și a acțiunilor automate. În acest scop, Google poate colecta și prelucra adresa IP, informații despre dispozitiv și browser, interacțiunea cu pagina și cookie-uri. Datele pot fi transferate către Google în afara Republicii Moldova, inclusiv în SUA, cu garanții adecvate. Temeiul: interesul legitim de a asigura securitatea plăților. Prelucrarea de către Google se realizează conform Politicii de confidențialitate (policies.google.com/privacy) și Condițiilor Google (policies.google.com/terms)."
       },
       {
         "t": "h2",
@@ -408,7 +408,11 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "p",
-        "text": "Aplicația poate utiliza cookie-uri și tehnologii similare pentru funcționare, securitate și statistici. Datele colectate anonim înainte de înregistrare (de exemplu, sursa vizitei) pot fi asociate contului dvs. după crearea acestuia, în scopul analizei utilizării platformei. Pe paginile de plată și de schimbare a cardului se folosește Google reCAPTCHA, ca tehnologie necesară (securitate și prevenirea fraudei), fără posibilitate de refuz."
+        "text": "Aplicația poate utiliza cookie-uri și tehnologii similare pentru funcționare, securitate și statistici. Datele colectate anonim înainte de înregistrare (de exemplu, sursa vizitei) pot fi asociate contului dvs. după crearea acestuia, în scopul analizei utilizării platformei."
+      },
+      {
+        "t": "p",
+        "text": "Pe paginile de plată folosim cookie-uri de securitate (Google reCAPTCHA), necesare pentru prevenirea fraudei; acestea se activează ca măsură strict necesară."
       },
       {
         "t": "h2",
@@ -416,7 +420,7 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "p",
-        "text": "Prezenta Politică poate fi actualizată. Versiunea în vigoare este publicată în Aplicație. Data ultimei actualizări: 26.11.2026."
+        "text": "Prezenta Politică poate fi actualizată. Versiunea în vigoare este publicată în Aplicație. Data ultimei actualizări: 11.12.2026."
       }
     ]
   },
