@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { Recaptcha, recaptchaEnabled, type RecaptchaHandle } from "@/components/Recaptcha";
+import { Recaptcha, RecaptchaNotice, recaptchaEnabled, type RecaptchaHandle } from "@/components/Recaptcha";
 
 import { recurringConsentText, RETURN_POLICY_HREF, SERVICE_CONSENT_VERSION } from "@/lib/recurring-consent";
 import { ServiceConsentLabel } from "@/components/ServiceConsentLabel";
@@ -166,6 +166,7 @@ export function CheckoutClient(props: {
           )}
 
           {phase === "consent" && <Recaptcha ref={captcha} onToken={setCaptchaToken} />}
+          {phase === "consent" && <RecaptchaNotice />}
           {phase === "consent" && (
             <button className="btn solid" style={{ width: "100%", justifyContent: "center" }} disabled={!terms || (!oneTime && !recurring) || (recaptchaEnabled && !captchaToken)} onClick={start}>
               Continuă spre plată →

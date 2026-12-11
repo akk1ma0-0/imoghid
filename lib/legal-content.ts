@@ -348,7 +348,7 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "p",
-        "text": "Datele se păstrează doar pe durata necesară scopurilor pentru care au fost colectate și pe durata relației contractuale, plus termenele impuse de obligațiile legale (de ex. fiscale). Ulterior, datele se șterg sau se anonimizează."
+        "text": "Datele se păstrează doar pe durata necesară scopurilor pentru care au fost colectate și pe durata relației contractuale, plus termenele impuse de obligațiile legale (de ex. fiscale; evidența plăților se păstrează 6 ani de la data plății). Ulterior, datele se șterg sau se anonimizează."
       },
       {
         "t": "li",
@@ -373,6 +373,10 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       {
         "t": "p",
         "text": "Aplicăm măsuri tehnice și organizatorice adecvate: control al accesului, criptare, jurnalizare, separarea mediilor, proceduri de gestionare a incidentelor."
+      },
+      {
+        "t": "p",
+        "text": "reCAPTCHA. Pentru protecția paginilor de plată și de schimbare a cardului împotriva abuzurilor și a tranzacțiilor automate folosim serviciul Google reCAPTCHA. Serviciul analizează date tehnice ale dispozitivului și ale navigării (inclusiv adresa IP, cookie-uri și interacțiunea cu pagina) pentru a deosebi utilizatorii de programele automate. Temei: interesul legitim al Furnizorului și cerințele de securitate ale băncii (prevenirea fraudei). Se aplică Politica de confidențialitate și Termenii de utilizare Google."
       },
       {
         "t": "h2",
@@ -404,7 +408,7 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       },
       {
         "t": "p",
-        "text": "Aplicația poate utiliza cookie-uri și tehnologii similare pentru funcționare, securitate și statistici. Datele colectate anonim înainte de înregistrare (de exemplu, sursa vizitei) pot fi asociate contului dvs. după crearea acestuia, în scopul analizei utilizării platformei."
+        "text": "Aplicația poate utiliza cookie-uri și tehnologii similare pentru funcționare, securitate și statistici. Datele colectate anonim înainte de înregistrare (de exemplu, sursa vizitei) pot fi asociate contului dvs. după crearea acestuia, în scopul analizei utilizării platformei. Pe paginile de plată și de schimbare a cardului se folosește Google reCAPTCHA, ca tehnologie necesară (securitate și prevenirea fraudei), fără posibilitate de refuz."
       },
       {
         "t": "h2",
@@ -498,6 +502,10 @@ export const LEGAL_DOCS: Record<"despre" | "faq" | "confidentialitate" | "termen
       {
         "t": "p",
         "text": "Plata se efectuează cu cardul bancar, printr-o fereastră securizată a procesatorului de plăți. Datele complete ale cardului se introduc exclusiv în această fereastră și nu ajung la Furnizor. Plata poate necesita confirmare 3-D Secure din partea băncii emitente. Procesarea plăților este asigurată de Victoriabank și de procesatorul de plăți CyberSource (Visa Acceptance Solutions)."
+      },
+      {
+        "t": "p",
+        "text": "Paginile de plată sunt protejate de Google reCAPTCHA; se aplică Politica de confidențialitate și Termenii de utilizare Google."
       },
       {
         "t": "p",

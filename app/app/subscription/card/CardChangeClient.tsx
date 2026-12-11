@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { Recaptcha, recaptchaEnabled, type RecaptchaHandle } from "@/components/Recaptcha";
+import { Recaptcha, RecaptchaNotice, recaptchaEnabled, type RecaptchaHandle } from "@/components/Recaptcha";
 import { recurringConsentText } from "@/lib/recurring-consent";
 
 // Смена карты через Unified Checkout v1: проверка новой карты без списания (0.00) с 3-D Secure.
@@ -120,6 +120,7 @@ export function CardChangeClient(props: { amount: string; currency: string; cons
             <span>{recurringConsentText(props.amount, props.currency)}</span>
           </label>
           {phase === "consent" && <Recaptcha ref={captcha} onToken={setCaptchaToken} />}
+          {phase === "consent" && <RecaptchaNotice />}
           {phase === "consent" && (
             <button className="btn solid" style={{ width: "100%", justifyContent: "center" }} disabled={!recurring || (recaptchaEnabled && !captchaToken)} onClick={start}>
               Continuă →

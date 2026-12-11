@@ -79,3 +79,15 @@ export const Recaptcha = forwardRef<RecaptchaHandle, { onToken: (token: string |
   if (!recaptchaEnabled) return null;
   return <div ref={box} style={{ margin: "4px 0 16px" }} />;
 });
+
+// Уведомление E1 (юридический текст): только когда капча включена. Ссылки — на Политику и Условия Google.
+export function RecaptchaNotice() {
+  if (!recaptchaEnabled) return null;
+  return (
+    <p style={{ fontSize: 12, color: "var(--ink3)", lineHeight: 1.5, margin: "0 0 12px" }}>
+      Această pagină este protejată de reCAPTCHA și se aplică{" "}
+      <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Politica de confidențialitate</a> și{" "}
+      <a href="https://policies.google.com/terms" target="_blank" rel="noopener noreferrer">Termenii de utilizare</a> Google.
+    </p>
+  );
+}

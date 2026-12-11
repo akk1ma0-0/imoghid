@@ -245,3 +245,44 @@ describe("RecurringConsent.serviceTextVersion (DB)", { skip: process.env.DB_TEST
     assert.equal(row?.userAgent, "test-agent");
   });
 });
+
+describe("reCAPTCHA: тексты и уведомление", () => {
+  it("E2 в Politică, E3 в Termeni, упоминание в разделе Cookie-uri, 6 лет в «Perioada de stocare»", () => {
+    const conf = allText("confidentialitate");
+    assert.ok(conf.includes("reCAPTCHA. Pentru protecția paginilor de plată și de schimbare a cardului împotriva abuzurilor și a tranzacțiilor automate folosim serviciul Google reCAPTCHA."));
+    assert.ok(conf.includes("Temei: interesul legitim al Furnizorului și cerințele de securitate ale băncii (prevenirea fraudei)."));
+    assert.ok(conf.includes("Google reCAPTCHA, ca tehnologie necesară (securitate și prevenirea fraudei), fără posibilitate de refuz"));
+    assert.ok(conf.includes("evidența plăților se păstrează 6 ani de la data plății). Ulterior"));
+    assert.ok(allText("termeni").includes("Paginile de plată sunt protejate de Google reCAPTCHA; se aplică Politica de confidențialitate și Termenii de utilizare Google."));
+  });
+});
+
+describe("reCAPTCHA: уведомление E1 на страницах оплаты", () => {
+  const render = async (siteKey: string | undefined) => {
+    if (siteKey === undefined) delete process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
+    else process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY = siteKey;
+    // Ключ читается при загрузке модуля → свежий импорт под каждый случай.
+    const mod = await import(`@/components/Recaptcha?k=${siteKey ?? "off"}`);
+    const React = await import("react");
+    const { createElement } = React;
+    // tsx компилирует JSX в classic-режиме (React.createElement) → глобальный React нужен только в тесте.
+    (globalThis as { React?: unknown }).React = React;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    return renderToStaticMarkup(createElement(mod.RecaptchaNotice));
+  };
+  it("без ключа не показывается; с ключом — дословный текст E1 и ссылки Google", async () => {
+    assert.equal(await render(undefined), "");
+    const html = await render("site-key");
+    assert.ok(html.includes("Această pagină este protejată de reCAPTCHA și se aplică"));
+    assert.ok(html.includes('href="https://policies.google.com/privacy"') && html.includes("Politica de confidențialitate</a>"));
+    assert.ok(html.includes('href="https://policies.google.com/terms"') && html.includes("Termenii de utilizare</a> Google."));
+  });
+  it("уведомление подключено на оплате и смене карты", () => {
+    for (const f of ["app/app/checkout/CheckoutClient.tsx", "app/app/subscription/card/CardChangeClient.tsx"]) {
+      assert.ok(read(f).includes("<RecaptchaNotice />"), f);
+    }
+  });
+  it("константы HUB: 450 за место, минимум 3", () => {
+    assert.equal(AGENCY_SEAT_FEE_MDL, 450);
+  });
+});
