@@ -35,8 +35,8 @@ describe("email-verificat", () => {
   const s = src("app/(auth)/email-verificat/page.tsx");
   it("клиент не задаёт emailConfirmed; для чужой сессии — signOut и /login?verified=1; автовхода нет", () => {
     assert.doesNotMatch(s, /update\(\s*\{/);
-    assert.match(s, /signOut\(\{ redirect: false \}\)/);
-    assert.match(s, /\/login\?verified=1/);
+    assert.match(s, /signOut\(\{ callbackUrl: LOGIN_AFTER_VERIFY \}\)/);
+    assert.match(s, /LOGIN_AFTER_VERIFY = "\/login\?verified=1"/);
     assert.doesNotMatch(s, /signIn\(/);
   });
 });
@@ -46,5 +46,35 @@ describe("verify-email route", () => {
   it("сравнивает сессию с владельцем токена, сам не входит и не выходит", () => {
     assert.match(s, /sessionRelation\(/);
     assert.doesNotMatch(s, /signIn|signOut/);
+  });
+});
+
+describe("email-verificat: выход из чужой сессии без гонки с SessionProvider", () => {
+  const s = src("app/(auth)/email-verificat/page.tsx");
+  const branch = s.slice(s.indexOf('action.kind === "sign-out-and-login") {'), s.indexOf("} else {", s.indexOf('action.kind === "sign-out-and-login") {')));
+  it("ждёт окончания начальной загрузки сессии перед выходом", () => {
+    assert.match(s, /action\.kind === "sign-out-and-login"\) && authStatus === "loading"\) return/);
+  });
+  it("выходит через signOut с redirect по умолчанию (полная навигация), без redirect:false и router.replace", () => {
+    assert.match(branch, /await signOut\(\{ callbackUrl: LOGIN_AFTER_VERIFY \}\)/);
+    assert.doesNotMatch(branch, /redirect:\s*false/);
+    assert.doesNotMatch(branch, /router\.(replace|push)/);
+    assert.doesNotMatch(branch, /update\(|getSession|refetch/);
+  });
+  it("после signOut нет router.replace в ветке; запасной переход — window.location", () => {
+    assert.match(branch, /window\.location\.replace\(LOGIN_AFTER_VERIFY\)/);
+  });
+});
+
+describe("выход из аккаунта в приложении", () => {
+  it("signOut({redirect:false}) нигде не используется (после него клиентская навигация воскрешает сессию)", async () => {
+    const { execSync } = await import("node:child_process");
+    const out = execSync(`grep -rln "redirect: false" app components lib --include=*.tsx --include=*.ts || true`, { encoding: "utf8", shell: "/bin/bash" });
+    for (const f of out.split("\n").filter((x) => x && !x.endsWith(".test.ts"))) {
+      assert.doesNotMatch(src(f), /signOut\(\{[^}]*redirect:\s*false/, f);
+    }
+  });
+  it("appSignOut — обычный signOut (полная навигация по callbackUrl)", () => {
+    assert.match(src("lib/app-sign-out.ts"), /return signOut\(options\)/);
   });
 });

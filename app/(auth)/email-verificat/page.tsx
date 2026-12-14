@@ -30,6 +30,8 @@ const btn: React.CSSProperties = {
   borderRadius: 8,
 };
 
+const LOGIN_AFTER_VERIFY = "/login?verified=1";
+
 function Inner() {
   const params = useSearchParams();
   const status = params.get("status") ?? "invalid";
@@ -40,11 +42,19 @@ function Inner() {
 
   // Решение — чистая функция (lib/verify-outcome.ts); сервер передал `as` (сессия того же / другого
   // пользователя / нет сессии). Автовхода нет; чужую сессию закрываем клиентским signOut (CSRF Auth.js).
+  //
+  // Гонка, которой нельзя допускать: SessionProvider при монтировании шлёт GET /api/auth/session, и
+  // каждый такой ответ перевыпускает cookie (скользящий срок). Если signOut уходит, пока этот GET ещё
+  // в полёте, его ответ приходит ПОСЛЕ ответа signout и ставит cookie заново — старая сессия
+  // «воскресает». Поэтому для `other` сначала ждём, пока провайдер закончит начальную загрузку
+  // (authStatus !== "loading"), а выходим через signOut() с redirect по умолчанию: Auth.js после ответа
+  // сервера сам делает полную навигацию (window.location.href) и не шлёт лишний getSession. Ни
+  // router.replace, ни update()/refetch в этой ветке не используются.
   const relation = parseRelation(params.get("as"));
   const action = verifyAction({ status, isChange, relation });
   useEffect(() => {
     if (action.kind === "stay" || ran.current) return;
-    if (action.kind === "refresh-and-continue" && authStatus === "loading") return;
+    if ((action.kind === "refresh-and-continue" || action.kind === "sign-out-and-login") && authStatus === "loading") return;
     ran.current = true;
     (async () => {
       if (action.kind === "refresh-and-continue") {
@@ -56,15 +66,15 @@ function Inner() {
         }
         router.replace("/app/pending");
       } else if (action.kind === "sign-out-and-login") {
-        try {
-          await signOut({ redirect: false });
-        } catch {
-          /* ignore */
-        }
         clearCadastruSession();
-        router.replace("/login?verified=1");
+        try {
+          await signOut({ callbackUrl: LOGIN_AFTER_VERIFY });
+        } catch {
+          /* сеть/сервер: сессию не закрыли — всё равно ведём на вход (страница входа покажет реальное состояние) */
+          window.location.replace(LOGIN_AFTER_VERIFY);
+        }
       } else {
-        router.replace("/login?verified=1");
+        router.replace(LOGIN_AFTER_VERIFY);
       }
     })();
   }, [action.kind, authStatus, update, router]);
