@@ -3,9 +3,11 @@ import type { NextAuthConfig } from "next-auth";
 import type { SubscriptionPlan } from "@prisma/client";
 
 import { decideAppAccess } from "@/lib/auth-access";
+import { SESSION_MAX_AGE_S, isIdleExpired } from "@/lib/auth-config";
 
-// 30 дней — сессия живёт после закрытия браузера.
-const THIRTY_DAYS = 30 * 24 * 60 * 60;
+// 30 дней — сессия живёт после закрытия браузера (без «Ține-mă minte» её дополнительно режет
+// лимит бездействия в jwt-колбэке, lib/auth-config.ts).
+const THIRTY_DAYS = SESSION_MAX_AGE_S;
 // secure-cookie только в проде (на localhost по http secure-cookie не передаётся → логин сломался бы).
 const useSecureCookies = process.env.NODE_ENV === "production";
 
@@ -79,7 +81,10 @@ export const authConfig = {
 
     // Кладём id/plan/planActive в JWT при логине и обновляем при update().
     jwt({ token, user, trigger, session }) {
+      // Без «Ține-mă minte» (rm=false): бездействие дольше лимита → токен отвергается (cookie очищается).
+      if (!user && isIdleExpired(token)) return null;
       if (user) {
+        token.rm = user.remember !== false;
         token.id = user.id as string;
         token.plan = user.plan;
         token.planActive = user.planActive;
@@ -89,19 +94,16 @@ export const authConfig = {
         token.hasSingleAccess = user.hasSingleAccess;
         token.isAgencyOwner = user.isAgencyOwner;
       }
-      // Клиент вызывает useSession().update({ ... }) после /subscribe или подтверждения e-mail.
+      // Клиент вызывает useSession().update({ ... }) после /subscribe. emailConfirmed из клиента НЕ
+      // принимается (иначе неподтверждённый пользователь обошёл бы проверку): он берётся из БД (auth.ts).
       if (trigger === "update" && session) {
         const patch = session as {
           plan?: SubscriptionPlan;
           planActive?: boolean;
-          emailConfirmed?: boolean;
         };
         if (patch.plan) token.plan = patch.plan;
         if (typeof patch.planActive === "boolean") {
           token.planActive = patch.planActive;
-        }
-        if (typeof patch.emailConfirmed === "boolean") {
-          token.emailConfirmed = patch.emailConfirmed;
         }
       }
       return token;

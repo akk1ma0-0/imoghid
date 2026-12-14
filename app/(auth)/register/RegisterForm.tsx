@@ -105,6 +105,7 @@ export function RegisterForm({ waitlist }: { waitlist: boolean }) {
     const signInRes = await signIn("credentials", {
       email: form.email,
       password: form.password,
+      remember: "1", // автовход после регистрации — «запомнить» по умолчанию
       redirect: false,
     });
 
@@ -157,6 +158,7 @@ export function RegisterForm({ waitlist }: { waitlist: boolean }) {
               <label htmlFor="name">Nume și prenume</label>
               <input
                 id="name"
+                name="name"
                 type="text"
                 placeholder="Nume Prenume"
                 autoComplete="name"
@@ -172,9 +174,10 @@ export function RegisterForm({ waitlist }: { waitlist: boolean }) {
               <label htmlFor="email">Email</label>
               <input
                 id="email"
+                name="email"
                 type="email"
                 placeholder="email@exemplu.md"
-                autoComplete="email"
+                autoComplete="username"
                 required
                 className={fieldErrors.email ? "error" : undefined}
                 value={form.email}
@@ -187,6 +190,7 @@ export function RegisterForm({ waitlist }: { waitlist: boolean }) {
               <label htmlFor="phone">Telefon</label>
               <input
                 id="phone"
+                name="phone"
                 type="tel"
                 placeholder="+373 ..."
                 autoComplete="tel"
@@ -201,6 +205,7 @@ export function RegisterForm({ waitlist }: { waitlist: boolean }) {
               <label htmlFor="password">Parolă</label>
               <PasswordInput
                 id="password"
+                name="password"
                 placeholder="Minimum 8 caractere"
                 autoComplete="new-password"
                 required
@@ -219,6 +224,7 @@ export function RegisterForm({ waitlist }: { waitlist: boolean }) {
               <label htmlFor="confirmPassword">Confirmați parola</label>
               <PasswordInput
                 id="confirmPassword"
+                name="confirmPassword"
                 placeholder="Repetați parola"
                 autoComplete="new-password"
                 required

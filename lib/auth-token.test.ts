@@ -6,7 +6,7 @@ import { applyDbUserToToken, type DbAuthUser } from "@/lib/auth-token";
 
 const db: DbAuthUser = {
   sessionVersion: 3, email: "new@x.test", role: "AGENT", isBlocked: false,
-  plan: "PRO", planActive: true, singleAccessCount: 2, ownsAgency: true,
+  emailVerified: true, plan: "PRO", planActive: true, singleAccessCount: 2, ownsAgency: true,
 };
 
 describe("applyDbUserToToken", () => {
@@ -35,5 +35,14 @@ describe("applyDbUserToToken", () => {
   });
   it("заблокирован → null, даже если sessionVersion совпадает", () => {
     assert.equal(applyDbUserToToken({ id: "u", sessionVersion: 3 }, { ...db, isBlocked: true }), null);
+  });
+});
+
+describe("applyDbUserToToken: подтверждение e-mail только из БД", () => {
+  it("emailConfirmed берётся из БД и перезаписывает значение в токене (в т.ч. подделанное клиентом)", () => {
+    const forged = applyDbUserToToken<Record<string, unknown>>({ id: "u", sessionVersion: 3, emailConfirmed: true }, { ...db, emailVerified: false })!;
+    assert.equal(forged.emailConfirmed, false);
+    const ok = applyDbUserToToken<Record<string, unknown>>({ id: "u", sessionVersion: 3, emailConfirmed: false }, { ...db, emailVerified: true })!;
+    assert.equal(ok.emailConfirmed, true);
   });
 });

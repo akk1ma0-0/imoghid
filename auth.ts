@@ -7,6 +7,7 @@ import { isPlanActive } from "@/lib/plan";
 import { authConfig } from "@/auth.config";
 import { recordLogin, recordLoginFailed } from "@/lib/audit";
 import { applyDbUserToToken } from "@/lib/auth-token";
+import { parseRemember } from "@/lib/auth-config";
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
@@ -21,6 +22,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       credentials: {
         email: { label: "Email", type: "email" },
         password: { label: "Parolă", type: "password" },
+        remember: { label: "Ține-mă minte", type: "text" },
       },
       async authorize(credentials) {
         const email = credentials?.email;
@@ -67,6 +69,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           sessionVersion: user.sessionVersion,
           hasSingleAccess: singleAccessCount > 0,
           isAgencyOwner: !!ownedAgency,
+          remember: parseRemember(credentials?.remember),
         };
       },
     }),
@@ -89,6 +92,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             // сразу (без ожидания истечения JWT / перелогина).
             role: true,
             isBlocked: true,
+            emailVerified: true,
             // Освежаем план из БД на каждом запросе: после подписочной оплаты (callback
             // активирует план) сессия сразу отражает его — без релогина; истечение/смена
             // плана тоже применяются немедленно.
@@ -109,6 +113,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           email: dbUser.email,
           role: dbUser.role,
           isBlocked: dbUser.isBlocked,
+          emailVerified: !!dbUser.emailVerified,
           plan: dbUser.plan,
           planActive: isPlanActive(dbUser),
           singleAccessCount: dbUser._count.singleAccessGrants,
