@@ -1,17 +1,21 @@
 import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
+import { auth } from "@/auth";
+import { sessionRelation } from "@/lib/verify-outcome";
 
 // GET /api/auth/verify-email?token=... — подтверждение e-mail по одноразовому токену.
-// Успех → /email-verificat?status=success (публичная страница обновит сессию и уведёт на /app/pending).
-// Истёк/невалиден → /email-verificat?status=expired|invalid.
+// Токен подтверждает именно тот аккаунт, на который выдан, независимо от текущей сессии.
+// Успех → /email-verificat?status=success&as=same|other|none: `as` — как текущая сессия относится к
+// владельцу токена; по нему страница либо продолжает, либо (other) выходит и ведёт на /login.
+// Сервер сессию не меняет и в аккаунт не входит. Истёк/невалиден → ?status=expired|invalid.
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const origin = url.origin;
   const token = url.searchParams.get("token");
-  const to = (status: string, type?: string) =>
+  const to = (status: string, type?: string, as?: string) =>
     NextResponse.redirect(
-      `${origin}/email-verificat?status=${status}${type ? `&type=${type}` : ""}`,
+      `${origin}/email-verificat?status=${status}${type ? `&type=${type}` : ""}${as ? `&as=${as}` : ""}`,
     );
 
   if (!token) return to("invalid");
@@ -46,7 +50,7 @@ export async function GET(req: Request) {
       }),
       prisma.emailVerificationToken.deleteMany({ where: { userId: row.userId } }),
     ]);
-    return to("success", "change");
+    return to("success", "change", await relationOf(row.userId));
   }
 
   // ── Верификация текущего e-mail при регистрации (без изменений) ──
@@ -55,5 +59,15 @@ export async function GET(req: Request) {
     prisma.emailVerificationToken.deleteMany({ where: { userId: row.userId } }),
   ]);
 
-  return to("success");
+  return to("success", undefined, await relationOf(row.userId));
+}
+
+async function relationOf(ownerId: string) {
+  let sessionUserId: string | null = null;
+  try {
+    sessionUserId = (await auth())?.user?.id ?? null;
+  } catch {
+    /* сессию не прочитать — как «нет сессии» */
+  }
+  return sessionRelation(sessionUserId, ownerId);
 }

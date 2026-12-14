@@ -9,6 +9,7 @@ export type DbAuthUser = {
   email: string;
   role: UserRole;
   isBlocked: boolean;
+  emailVerified: boolean;
   plan: "BASIC" | "PRO" | "HUB" | null;
   planActive: boolean;
   singleAccessCount: number;
@@ -19,6 +20,7 @@ type TokenLike = {
   sessionVersion?: unknown;
   email?: unknown;
   role?: unknown;
+  emailConfirmed?: unknown;
   plan?: unknown;
   planActive?: unknown;
   hasSingleAccess?: unknown;
@@ -34,6 +36,8 @@ export function applyDbUserToToken<T extends TokenLike>(token: T, db: DbAuthUser
   if (db.sessionVersion !== tokenVer) return null;
   if (token.email !== db.email) token.email = db.email;
   (token as TokenLike).role = db.role;
+  // Подтверждение e-mail — только из БД: клиентский update() его больше не задаёт.
+  (token as TokenLike).emailConfirmed = db.emailVerified;
   (token as TokenLike).plan = db.plan;
   (token as TokenLike).planActive = db.planActive;
   (token as TokenLike).hasSingleAccess = db.singleAccessCount > 0;

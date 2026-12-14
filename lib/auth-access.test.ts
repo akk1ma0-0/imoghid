@@ -82,7 +82,7 @@ describe("сессия, e-mail, demo", () => {
 
 describe("заблокированный пользователь", () => {
   const db: DbAuthUser = {
-    sessionVersion: 0, email: "a@x.test", role: "AGENT", isBlocked: false,
+    sessionVersion: 0, email: "a@x.test", role: "AGENT", isBlocked: false, emailVerified: true,
     plan: "BASIC", planActive: true, singleAccessCount: 0, ownsAgency: false,
   };
   it("jwt-колбэк аннулирует токен → сессии нет → /login", () => {

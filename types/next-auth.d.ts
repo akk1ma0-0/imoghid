@@ -23,6 +23,8 @@ declare module "next-auth" {
     sessionVersion: number;
     hasSingleAccess: boolean;
     isAgencyOwner: boolean;
+    // «Ține-mă minte»; undefined/true — по умолчанию (lib/auth-config.ts).
+    remember?: boolean;
   }
 }
 
@@ -38,5 +40,7 @@ declare module "@auth/core/jwt" {
     sessionVersion: number;
     hasSingleAccess: boolean;
     isAgencyOwner: boolean;
+    // false — вход без «Ține-mă minte» (лимит бездействия); нет claim — как true.
+    rm?: boolean;
   }
 }

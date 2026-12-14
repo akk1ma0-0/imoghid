@@ -11,11 +11,13 @@ import { PasswordInput } from "@/components/PasswordInput";
 // Клиентская форма входа. callbackUrl приходит с сервера (page.tsx), а не из useSearchParams:
 // иначе страница целиком уходит в client-side rendering и в HTML без JS нет ничего, включая
 // реквизиты продавца. footer — серверный MerchantFooter, переданный как children-проп.
-export function LoginForm({ callbackUrl, footer }: { callbackUrl: string; footer: ReactNode }) {
+export function LoginForm({ callbackUrl, verified = false, footer }: { callbackUrl: string; verified?: boolean; footer: ReactNode }) {
   const router = useRouter();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // «Ține-mă minte» включено по умолчанию; без галочки — лимит бездействия (lib/auth-config.ts).
+  const [remember, setRemember] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -27,6 +29,7 @@ export function LoginForm({ callbackUrl, footer }: { callbackUrl: string; footer
     const res = await signIn("credentials", {
       email,
       password,
+      remember: remember ? "1" : "0",
       redirect: false,
     });
 
@@ -67,6 +70,12 @@ export function LoginForm({ callbackUrl, footer }: { callbackUrl: string; footer
             </div>
           </div>
 
+          {verified && !error && (
+            <div className="info-msg" role="status" style={{ background: "#ecfdf5", border: "1px solid #a7f3d0", color: "#065f46", borderRadius: 8, padding: "10px 12px", fontSize: 13, marginBottom: 14 }}>
+              E-mail confirmat, autentificați-vă cu noul cont.
+            </div>
+          )}
+
           {error && (
             <div className="error-msg">
               <span>✕</span>
@@ -79,9 +88,10 @@ export function LoginForm({ callbackUrl, footer }: { callbackUrl: string; footer
               <label htmlFor="email">Email</label>
               <input
                 id="email"
+                name="email"
                 type="email"
                 placeholder="agent@exemplu.md"
-                autoComplete="email"
+                autoComplete="username"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -91,6 +101,7 @@ export function LoginForm({ callbackUrl, footer }: { callbackUrl: string; footer
               <label htmlFor="password">Parolă</label>
               <PasswordInput
                 id="password"
+                name="password"
                 placeholder="••••••••"
                 autoComplete="current-password"
                 required
@@ -99,18 +110,20 @@ export function LoginForm({ callbackUrl, footer }: { callbackUrl: string; footer
               />
             </div>
 
-            <div style={{ textAlign: "right", marginBottom: 16 }}>
-              <a
-                href="#"
-                style={{
-                  fontSize: 12,
-                  color: "var(--ink3)",
-                  textDecoration: "none",
-                }}
-              >
-                Am uitat parola
-              </a>
-            </div>
+            <label
+              htmlFor="remember"
+              style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--ink3)", margin: "4px 0 16px", cursor: "pointer" }}
+            >
+              <input
+                id="remember"
+                name="remember"
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+                style={{ width: "auto", margin: 0 }}
+              />
+              Ține-mă minte
+            </label>
 
             <button className="btn-primary" type="submit" disabled={loading}>
               {loading ? "Se verifică…" : "Intră în cont"}

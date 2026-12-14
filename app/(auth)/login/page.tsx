@@ -23,5 +23,6 @@ export default async function LoginPage({
   const sp = await searchParams;
   const raw = typeof sp.callbackUrl === "string" ? sp.callbackUrl : "";
   const callbackUrl = safeCallback(raw);
-  return <LoginForm callbackUrl={callbackUrl} footer={<MerchantFooter className="compact" showLinks={false} />} />;
+  const verified = sp.verified === "1";
+  return <LoginForm callbackUrl={callbackUrl} verified={verified} footer={<MerchantFooter className="compact" showLinks={false} />} />;
 }
