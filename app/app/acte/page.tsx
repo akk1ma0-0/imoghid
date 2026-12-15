@@ -187,7 +187,9 @@ function prefillFromTx(templateName: TemplateName, tx: {
     put("bun_tip", tx.objectType);
     put("suprafata", ef("area_act") || ef("area_extras"));
     put("documente_proprietate", ef("legal_basis"));
-    put("pret_oferta", ef("purchase_price"));
+    // Suma din contract poate fi în EUR/USD: în șablon (lei) se pune doar dacă moneda e MDL sau nu e indicată.
+    const cur = ef("purchase_currency");
+    if (!cur || cur === "MDL") put("pret_oferta", ef("purchase_price"));
   }
   return out;
 }

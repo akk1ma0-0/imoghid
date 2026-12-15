@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession, loadOwnedTransaction, notFound } from "@/lib/transaction-auth";
 import { isDemoRequest, DEMO_TX_ID, demoFlowTx } from "@/lib/demo-guard";
 import { stepToNumber, numberToStep, isValidStepNumber } from "@/lib/steps";
+import { sortFlags } from "@/lib/analyze/flag-order";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -37,7 +38,7 @@ export async function GET(_req: Request, { params }: Params) {
   if (!tx) return notFound();
 
   return NextResponse.json({
-    transaction: { ...tx, currentStepNumber: stepToNumber(tx.currentStep) },
+    transaction: { ...tx, flags: sortFlags(tx.flags), currentStepNumber: stepToNumber(tx.currentStep) },
   });
 }
 

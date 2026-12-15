@@ -74,12 +74,11 @@ function OwnerCard({
     <div className="card">
       <div className="card-hd">
         <b>{owner.fullName}</b>
-        <span
-          className={`badge ${owner.isActualized ? "b-green" : "b-amber"}`}
-          style={{ marginLeft: "auto" }}
-        >
-          {owner.isActualized ? "actualizat" : "neactualizat"}
-        </span>
+        {owner.isActualized === false && !owner.isLegalEntity && (
+          <span className="badge b-amber" style={{ marginLeft: "auto" }}>
+            neactualizat
+          </span>
+        )}
       </div>
       <div className="card-bd">
         <div className="owner-row">
@@ -87,7 +86,9 @@ function OwnerCard({
           <div>
             <div style={{ fontSize: 13, fontWeight: 600 }}>{owner.fullName}</div>
             <div style={{ fontSize: 11, color: "var(--ink3)" }}>
-              Cotă: {owner.cota ?? "–"}
+              {owner.cota === "devălmășie"
+                ? "Proprietate comună în devălmășie (fără cote)"
+                : `Cotă: ${owner.cota ?? "–"}`}
             </div>
           </div>
         </div>

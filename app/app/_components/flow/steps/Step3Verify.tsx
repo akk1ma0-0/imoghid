@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { FlowTx, FlowField, FlowFlag } from "../types";
-import { formatMdlOrDash } from "@/lib/analyze/amount";
+import { formatPriceOrDash } from "@/lib/analyze/amount";
+import { areasDiffer } from "@/lib/analyze/area";
+import { formatCota, ownerNote, parseOwnerCota } from "@/lib/analyze/flags";
 
 function val(fields: FlowField[], oi: number, name: string): string | null {
   return fields.find((f) => f.objectIndex === oi && f.fieldName === name)?.value ?? null;
@@ -18,9 +20,14 @@ function noticeColor(flag: FlowFlag): string {
 function FieldsTable({ fields, oi }: { fields: FlowField[]; oi: number }) {
   const areaAct = val(fields, oi, "area_act");
   const areaExtras = val(fields, oi, "area_extras");
-  const mismatch =
-    areaAct && areaExtras && areaAct.replace(",", ".") !== areaExtras.replace(",", ".");
+  const areaContract = val(fields, oi, "area_contract");
+  // Красным — только расхождение акт ↔ выписка (числовое сравнение: 60.0 = 60.00).
+  const mismatch = areasDiffer(areaAct, areaExtras);
+  // Договор (проектная площадь, bun viitor) ≠ финальная — не ошибка, серая заметка.
+  const finalArea = areaExtras ?? areaAct;
+  const projectedDiffers = areasDiffer(areaContract, finalArea);
   const ow = owners(fields, oi);
+  const hasContractArea = !!areaContract;
   return (
     <table className="ftbl">
       <tbody>
@@ -33,31 +40,56 @@ function FieldsTable({ fields, oi }: { fields: FlowField[]; oi: number }) {
           <td className="v">{val(fields, oi, "address") || "—"}</td>
         </tr>
         <tr>
+          <td className="k">Destinație</td>
+          <td className="v">{val(fields, oi, "destination") || "—"}</td>
+        </tr>
+        <tr>
           <td className="k">Proprietar(i)</td>
           <td className="v">
             {ow.length === 0 && "—"}
-            {ow.map((o) => (
-              <div
-                key={o.id}
-                style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 3 }}
-              >
-                {o.value}
-                <span className={`tag ${o.isActualized ? "tag-green" : "tag-amber"}`}>
-                  {o.isActualized ? "actualizat" : "date neactualizate"}
-                </span>
-              </div>
-            ))}
+            {ow.map((o) => {
+              const { name, cota } = parseOwnerCota(o.value ?? "");
+              const note = ownerNote(o.value ?? "");
+              const cotaLabel = formatCota(cota);
+              return (
+                <div
+                  key={o.id}
+                  style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 3, flexWrap: "wrap" }}
+                >
+                  {name}
+                  {(cotaLabel || note) && (
+                    <span style={{ fontSize: 11, color: "var(--ink3)" }}>
+                      {[cotaLabel, note].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                  {o.isActualized === false && <span className="tag tag-amber">date neactualizate</span>}
+                </div>
+              );
+            })}
           </td>
         </tr>
+        {hasContractArea && (
+          <tr>
+            <td className="k">Suprafața din contract (proiectată)</td>
+            <td className="v">
+              {areaContract} m²
+              {projectedDiffers && (
+                <div style={{ fontSize: 11, color: "var(--ink3)" }}>
+                  Suprafața proiectată se precizează la recepție.
+                </div>
+              )}
+            </td>
+          </tr>
+        )}
         <tr>
-          <td className="k">Suprafața conf. act de drept</td>
+          <td className="k">{hasContractArea ? "Suprafața din act (finală)" : "Suprafața conf. act de drept"}</td>
           <td className="v" style={mismatch ? { color: "var(--red)" } : undefined}>
             {areaAct ? `${areaAct} m²` : "—"}
             {mismatch ? " ← discrepanță" : ""}
           </td>
         </tr>
         <tr>
-          <td className="k">Suprafața conf. extras</td>
+          <td className="k">{hasContractArea ? "Suprafața din extras (finală)" : "Suprafața conf. extras"}</td>
           <td className="v">{areaExtras ? `${areaExtras} m²` : "—"}</td>
         </tr>
         <tr>
@@ -65,14 +97,16 @@ function FieldsTable({ fields, oi }: { fields: FlowField[]; oi: number }) {
           <td className="v">{val(fields, oi, "legal_basis") || "—"}</td>
         </tr>
         <tr>
-          <td className="k">Sarcini/Grevări</td>
+          <td className="k">Grevări/interdicții</td>
           <td className="v" style={{ color: "var(--green)" }}>
             {val(fields, oi, "encumbrances") || "Nu au fost identificate"}
           </td>
         </tr>
         <tr>
-          <td className="k">Prețul din contract (MDL)</td>
-          <td className="v">{formatMdlOrDash(val(fields, oi, "purchase_price"))}</td>
+          <td className="k">Prețul din contract</td>
+          <td className="v">
+            {formatPriceOrDash(val(fields, oi, "purchase_price"), val(fields, oi, "purchase_currency"))}
+          </td>
         </tr>
       </tbody>
     </table>
