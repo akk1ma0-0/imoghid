@@ -6,7 +6,7 @@ import { isDemoRequest } from "@/lib/demo-guard";
 import { consumeUsage, getUsage, usageBlockResponse } from "@/lib/usage";
 import { analyzeDocuments, type VerificareImobilData } from "@/lib/claude";
 import { CAD_NO_RIGHTS_DATA_TEXT } from "@/lib/cadastru-config";
-import { isInheritanceBasis, parseOwnerCota } from "@/lib/analyze/flags";
+import { isInheritanceBasis, parseOwnerCota, reconcileOwnerActualization } from "@/lib/analyze/flags";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -62,6 +62,9 @@ export async function POST(_req: Request, { params }: Params) {
     tx.dealType,
     verificareByIndex,
   );
+
+  // Страховка: isActualized/NOT_ACTUALIZED — детерминированно по имени (капслок без инициалов), а не по догадке модели.
+  for (const o of analysis.objects) reconcileOwnerActualization(o);
 
   const rules = await prisma.legalRule.findMany();
   const ruleMap = new Map(rules.map((r) => [r.code, r]));

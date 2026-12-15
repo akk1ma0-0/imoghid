@@ -98,16 +98,18 @@ autorității tutelare, procură, act de identitate, taxa de stat, actualizat / 
 **Discrepanță suprafață** → `AREA_MISMATCH` / RED — suprafața din act de drept ≠ suprafața din
 extras (diferență peste o eroare de rotunjire rezonabilă).
 
-**Actualizare date proprietar (regula CAPS LOCK)** → `DATE_NEACTUALIZATE` / AMBER. Evaluezi
+**Actualizare date proprietar (regula CAPS LOCK)** → `NOT_ACTUALIZED` / AMBER. Evaluezi
 fiecare proprietar separat:
-- Nume **complet** în MAJUSCULE (prenume + nume, FĂRĂ inițiale, ex. „GALICI EVGHENII") = normal
+- Nume **complet** în MAJUSCULE, indiferent de numărul de cuvinte (nume + prenume, inclusiv cu
+  patronimic complet, ex. „GALICI EVGHENII", „CEBOTARI NICOLAE ION"), FĂRĂ inițiale (litere izolate
+  urmate de punct) = normal
   pentru documentele oficiale din Republica Moldova → `isActualized: true`, **NU** genera flag.
 - Nume cu **inițiale** (ex. „GALICI E." sau „Galici E.V.") SAU nume **incomplet** →
   `isActualized: false` și generează flag AMBER:
 
 ```json
 {
-  "code": "DATE_NEACTUALIZATE",
+  "code": "NOT_ACTUALIZED",
   "severity": "AMBER",
   "zone": "VERIFICARE_MANUALA",
   "titleRo": "Date neactualizate — nume incomplet",
@@ -276,6 +278,10 @@ Reguli pentru câmpuri:
   JSON separat în array-ul `objects` pentru fiecare.
 - `overallStatus` per obiect: "RED" dacă există vreun flag RED, altfel "AMBER" dacă există vreun
   AMBER, altfel "GREEN".
+- `purchase_price`: prețul din contractul tranzacției curente (contractul de vânzare-cumpărare
+  încărcat), în MDL, DOAR cifre, fără separatori de mii și fără monedă (ex. `1105000`, nu „1.105.000"
+  / „1 105 000 lei"); zecimale cu punct (`430000.50`). Suma scrisă în litere se ignoră. Dacă prețul
+  nu apare în contract, omite câmpul.
 - `fieldName` folosește EXACT aceste valori canonice: `cadastralNo, address, owner_name,
   area_act, area_extras, legal_basis, encumbrances, purchase_price` (poți repeta `owner_name`
   pentru fiecare proprietar găsit).
@@ -291,6 +297,22 @@ Reguli pentru câmpuri:
 - Dacă un câmp nu poate fi extras, omite-l din array (nu inventezi valori).
 - `summary.verifiedCount` / `manualReviewCount` / `outOfScopeCount` = numărul de aspecte
   verificate în fiecare zonă, însumat pe toate obiectele.
+
+**Contract pe bun viitor vs. stare actuală în extras** → `FUTURE_GOOD_CONTRACT_NO_HANDOVER` / RED.
+Dacă contractul încărcat are ca obiect un „bun viitor" / „bun imobil în construcție" (casa nu este
+dată în exploatare la data contractului), iar extrasul din RBI arată deja unitatea cu destinație
+locativă / drept înregistrat definitiv (nu „Bun viitor" / înregistrare provizorie), semnalează RED:
+titleRo „Contract pe bun viitor — lipsește actul de predare-primire", descriptionRo: „Contractul a
+fost încheiat pe un bun viitor, iar extrasul arată deja unitatea finalizată. Verificați actul de
+predare-primire și recepția/darea în exploatare." Dacă actul de predare-primire LIPSEȘTE din pachet →
+aplică și regula „document-temei lipsă" (`MISSING_BASIS_DOC`).
+
+**Document-temei menționat în extras, lipsă din pachet** → `MISSING_BASIS_DOC` / RED (un flag per document).
+Pentru fiecare document-temei citat în extrasul din RBI sau în Verificare imobil (act de predare-primire,
+certificat de moștenitor, contract de vânzare-cumpărare, hotărâre judecătorească etc.) caută-l în pachet.
+Dacă lipsește: titleRo „Solicitați/verificați documentul: <denumire>", descriptionRo — ce act este și
+pe ce temei apare în extras. Dacă există dubiu că documentul e doar ilizibil (scan slab) → AMBER +
+`escalations`, nu RED. Nu genera flagul pentru documente care nu sunt citate în extras.
 
 ### Ce nu face Georgii la Pasul 3
 Nu confirmă validitatea juridică finală a tranzacției. Nu calculează impozitul sau tariful

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FlowTx, FlowField, FlowFlag } from "../types";
+import { formatMdlOrDash } from "@/lib/analyze/amount";
 
 function val(fields: FlowField[], oi: number, name: string): string | null {
   return fields.find((f) => f.objectIndex === oi && f.fieldName === name)?.value ?? null;
@@ -70,12 +71,8 @@ function FieldsTable({ fields, oi }: { fields: FlowField[]; oi: number }) {
           </td>
         </tr>
         <tr>
-          <td className="k">Suma din actul de proprietate</td>
-          <td className="v">
-            {val(fields, oi, "purchase_price")
-              ? `${Number(val(fields, oi, "purchase_price")).toLocaleString("ro-MD")} MDL`
-              : "—"}
-          </td>
+          <td className="k">Prețul din contract (MDL)</td>
+          <td className="v">{formatMdlOrDash(val(fields, oi, "purchase_price"))}</td>
         </tr>
       </tbody>
     </table>

@@ -5,6 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 
 import type { DocInput, ExtractedFields } from "@/lib/analyze/types";
 import { generateFlags, isAllUppercaseName } from "@/lib/analyze/flags";
+import { normalizePurchasePrice } from "@/lib/analyze/amount";
 
 const MODEL = "claude-sonnet-4-6";
 
@@ -268,7 +269,8 @@ function normalize(a: Partial<ClaudeAnalysis>, indices: number[]): ClaudeAnalysi
       overallStatus: o.overallStatus ?? "AMBER",
       extractedFields: (o.extractedFields ?? []).map((f) => ({
         fieldName: String(f.fieldName),
-        value: f.value ?? null,
+        // purchase_price → только число (нераспознанное → null, поле не сохраняется; на экране «—»).
+        value: String(f.fieldName) === "purchase_price" ? normalizePurchasePrice(f.value) : (f.value ?? null),
         isActualized: typeof f.isActualized === "boolean" ? f.isActualized : null,
       })),
       flags: (o.flags ?? []).map((f) => ({
