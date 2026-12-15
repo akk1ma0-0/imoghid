@@ -237,7 +237,7 @@ export function Step2Upload({
           🏛 Comandați Extras — ASP.gov.md ↗
         </a>
         <a href="https://map.ecadastre.md" target="_blank" rel="noopener noreferrer" className="btn" style={{ fontSize: 12 }}>
-          🗺 Harta cadastrală — eCadastre.md ↗
+          🗺 Harta cadastrală — eCadastru.md ↗
         </a>
       </div>
 

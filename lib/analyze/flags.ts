@@ -10,11 +10,24 @@ export type FlagInput = {
   descriptionRo: string;
 };
 
-// Имя «актуализировано» если записано полностью в CAPSLOCK (без строчных букв).
+// Токен — инициал: одна буква («E», «E.») или цепочка «E.V.» (все части между точками — одна буква).
+function isInitialToken(token: string): boolean {
+  const t = token.replace(/^[,;|()]+|[,;|()]+$/g, "");
+  if (!t) return false;
+  const letters = t.replace(/[^\p{L}]/gu, "");
+  if (letters.length === 1) return true;
+  if (!t.includes(".")) return false;
+  const parts = t.split(".").filter(Boolean);
+  return parts.length > 0 && parts.every((p) => /^\p{L}$/u.test(p));
+}
+
+// Имя «актуализировано» = записано полностью в CAPSLOCK (без строчных букв), сколько бы слов ни было
+// (имя + фамилия + отчество), И без инициалов («GALICI E.», «GALICI E.V.» → не актуализировано).
 export function isAllUppercaseName(name: string): boolean {
   const trimmed = name.trim();
   if (!trimmed) return false;
-  return trimmed === trimmed.toLocaleUpperCase("ro-RO") && /\p{L}/u.test(trimmed);
+  if (trimmed !== trimmed.toLocaleUpperCase("ro-RO") || !/\p{L}/u.test(trimmed)) return false;
+  return !trimmed.split(/\s+/).some(isInitialToken);
 }
 
 function stripDiacritics(s: string): string {
@@ -147,4 +160,45 @@ export function generateFlags(
   }
 
   return out;
+}
+
+// Страховка после ответа Claude: isActualized пересчитывается детерминированно по имени (без хвоста «| cotă: …»),
+// флаг NOT_ACTUALIZED приводится в соответствие (старый код DATE_NEACTUALIZATE → NOT_ACTUALIZED).
+type OwnerObj = {
+  objectIndex: number;
+  extractedFields: { fieldName: string; value: string | null; isActualized: boolean | null }[];
+  flags: {
+    code: string;
+    severity: "RED" | "AMBER" | "GREEN";
+    zone: "VERIFICAT" | "VERIFICARE_MANUALA" | "IN_AFARA_ZONEI";
+    titleRo: string;
+    descriptionRo: string | null;
+    legalRef: string | null;
+  }[];
+};
+export function reconcileOwnerActualization<T extends OwnerObj>(obj: T): T {
+  const stale: string[] = [];
+  let owners = 0;
+  for (const f of obj.extractedFields) {
+    if (f.fieldName !== "owner_name" || !f.value?.trim()) continue;
+    owners++;
+    const name = parseOwnerCota(f.value.trim()).name;
+    f.isActualized = isAllUppercaseName(name);
+    if (!f.isActualized) stale.push(name);
+  }
+  if (owners === 0) return obj;
+  const isStaleFlag = (c: string) => c === "NOT_ACTUALIZED" || c === "DATE_NEACTUALIZATE";
+  obj.flags = obj.flags.filter((fl) => !isStaleFlag(fl.code));
+  if (stale.length > 0) {
+    obj.flags.push({
+      code: "NOT_ACTUALIZED",
+      severity: "AMBER",
+      zone: "VERIFICARE_MANUALA",
+      titleRo: `Date neactualizate: ${stale.join(", ")}`,
+      descriptionRo:
+        "Înregistrarea conține inițiale sau nume neactualizat în loc de numele complet. Este necesară actualizarea în Cadastru înainte de tranzacție.",
+      legalRef: "Legea cadastrului nr. 1543/1998",
+    });
+  }
+  return obj;
 }
