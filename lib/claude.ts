@@ -1,11 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 
-import type { DocInput, ExtractedFields } from "@/lib/analyze/types";
+import type { DocInput, ExtractedFields, VerificareImobilData } from "@/lib/analyze/types";
 import { generateFlags, isAllUppercaseName } from "@/lib/analyze/flags";
-import { normalizePurchasePrice } from "@/lib/analyze/amount";
+import { detectCurrency, normalizeCurrency, normalizePurchasePrice } from "@/lib/analyze/amount";
+import { describeVerificare } from "@/lib/analyze/ver-flags";
+import { cleanFlagText, cleanFlagTitle, LONG_DESCRIPTION_CHARS } from "@/lib/analyze/clean-text";
 
 const MODEL = "claude-sonnet-4-6";
 
@@ -16,8 +19,14 @@ const FALLBACK_STEP3_PROMPT =
   "Răspunde STRICT în JSON: { objects:[{objectIndex, overallStatus, extractedFields:[{fieldName,value,isActualized}], " +
   "flags:[{code,severity,zone,titleRo,descriptionRo,legalRef}]}], escalations:[], summary:{...} }.";
 
-function loadSystemPrompt(): string {
+// Короткий отпечаток текста инструкции (sha256, 12 hex) — для лога: видно, какая версия §3 реально ушла в модель.
+export function instructionHash(prompt: string): string {
+  return createHash("sha256").update(prompt).digest("hex").slice(0, 12);
+}
+
+function loadPrompt(): { prompt: string; source: "file" | "fallback" } {
   let prompt: string;
+  let source: "file" | "fallback" = "file";
   try {
     const full = readFileSync(
       path.join(process.cwd(), "docs", "imoghid-reference.md"),
@@ -26,12 +35,14 @@ function loadSystemPrompt(): string {
     const start = full.indexOf("## 3.");
     if (start < 0) {
       prompt = FALLBACK_STEP3_PROMPT;
+      source = "fallback";
     } else {
       const end = full.indexOf("## 4.", start);
       prompt = full.slice(start, end < 0 ? undefined : end).trim();
     }
   } catch {
     prompt = FALLBACK_STEP3_PROMPT;
+    source = "fallback";
   }
 
   // База знаний (нормативные акты + правила проверки) — доп. раздел промпта, если файл доступен.
@@ -47,7 +58,7 @@ function loadSystemPrompt(): string {
     /* база знаний опциональна — без неё используется базовый промпт */
   }
 
-  return prompt;
+  return { prompt, source };
 }
 
 // ── Структура ответа Claude (Pasul 3) ──
@@ -70,19 +81,7 @@ export type AnalysisObject = {
   extractedFields: AnalysisFieldEntry[];
   flags: AnalysisFlag[];
 };
-// Данные из модуля «Verificare imobil» — substitut выписки RBI (по objectIndex).
-// Флаги: true = există, false = nu există, null = nu s-a putut verifica (неизвестно — НЕ «нет»).
-// Старые транзакции хранят только true/false — они читаются как раньше.
-export type VerificareImobilData = {
-  alteDrepturiReale?: boolean | null;
-  notari?: boolean | null;
-  interdictii?: boolean | null;
-  // true — registrul nu a returnat date despre drepturi (Rights gol): null = „nu există date”, ≠ „nu există grevări”.
-  drepturiFaraDate?: boolean;
-  suprafata?: string;
-  destinatie?: string;
-  valoare?: string;
-};
+export type { VerificareImobilData };
 export type ClaudeAnalysis = {
   objects: AnalysisObject[];
   escalations: { reason: string; specialist: string }[];
@@ -176,9 +175,11 @@ function stubExtract(objectIndex: number): ExtractedFields {
       owner_names: ["POPESCU IONEL"],
       area_act: "58,4",
       area_extras: "58,4",
+      destination: "Locuință",
       legal_basis: "Contract de donație, 2015",
       encumbrances: "",
       purchase_price: "600000",
+      purchase_currency: "MDL",
       seller_is_legal_entity: false,
     };
   }
@@ -188,9 +189,11 @@ function stubExtract(objectIndex: number): ExtractedFields {
     owner_names: ["POPESCU IONEL", "Grosu M.V."],
     area_act: "60,1",
     area_extras: "58,4",
+    destination: "Locuință",
     legal_basis: "Contract de vânzare-cumpărare, 2009",
     encumbrances: "",
     purchase_price: "430000",
+    purchase_currency: "MDL",
     seller_is_legal_entity: false,
   };
 }
@@ -202,9 +205,12 @@ function fieldsToEntries(f: ExtractedFields): AnalysisFieldEntry[] {
     ["address", f.address],
     ["area_act", f.area_act],
     ["area_extras", f.area_extras],
+    ["area_contract", f.area_contract ?? null],
+    ["destination", f.destination ?? null],
     ["legal_basis", f.legal_basis],
     ["encumbrances", f.encumbrances],
     ["purchase_price", f.purchase_price],
+    ["purchase_currency", f.purchase_currency ?? null],
   ];
   for (const [fieldName, value] of single) {
     if (value !== null && value !== undefined) entries.push({ fieldName, value, isActualized: null });
@@ -261,26 +267,46 @@ function coerceZone(z: unknown): "VERIFICAT" | "VERIFICARE_MANUALA" | "IN_AFARA_
   return "VERIFICARE_MANUALA";
 }
 
-function normalize(a: Partial<ClaudeAnalysis>, indices: number[]): ClaudeAnalysis {
+function normalizeFields(raw: Partial<AnalysisFieldEntry>[] | undefined): AnalysisFieldEntry[] {
+  const list = raw ?? [];
+  const fields: AnalysisFieldEntry[] = list.map((f) => ({
+    fieldName: String(f.fieldName),
+    // purchase_price → только число без валюты (нераспознанное → null, поле не сохраняется; на экране «—»).
+    value: String(f.fieldName) === "purchase_price" ? normalizePurchasePrice(f.value) : (f.value ?? null),
+    isActualized: typeof f.isActualized === "boolean" ? f.isActualized : null,
+  }));
+  // Валюта: явное поле purchase_currency, иначе из самой строки цены («69 570 EUR»). Хранится только вместе с ценой.
+  const priceRaw = list.find((f) => String(f.fieldName) === "purchase_price")?.value;
+  const explicit = list.find((f) => String(f.fieldName) === "purchase_currency")?.value;
+  const currency = normalizeCurrency(explicit) ?? detectCurrency(priceRaw);
+  const out = fields.filter((f) => f.fieldName !== "purchase_currency");
+  if (currency && out.some((f) => f.fieldName === "purchase_price" && f.value)) {
+    out.push({ fieldName: "purchase_currency", value: currency, isActualized: null });
+  }
+  return out;
+}
+
+export function normalize(a: Partial<ClaudeAnalysis>, indices: number[]): ClaudeAnalysis {
   const objects: AnalysisObject[] = (a.objects ?? [])
     .filter((o) => indices.includes(o.objectIndex))
     .map((o) => ({
       objectIndex: o.objectIndex,
       overallStatus: o.overallStatus ?? "AMBER",
-      extractedFields: (o.extractedFields ?? []).map((f) => ({
-        fieldName: String(f.fieldName),
-        // purchase_price → только число (нераспознанное → null, поле не сохраняется; на экране «—»).
-        value: String(f.fieldName) === "purchase_price" ? normalizePurchasePrice(f.value) : (f.value ?? null),
-        isActualized: typeof f.isActualized === "boolean" ? f.isActualized : null,
-      })),
-      flags: (o.flags ?? []).map((f) => ({
-        code: String(f.code),
-        severity: coerceSeverity(f.severity),
-        zone: coerceZone(f.zone),
-        titleRo: String(f.titleRo ?? f.code),
-        descriptionRo: f.descriptionRo ?? null,
-        legalRef: f.legalRef ?? null,
-      })),
+      extractedFields: normalizeFields(o.extractedFields),
+      flags: (o.flags ?? []).map((f) => {
+        const descriptionRo = cleanFlagText(f.descriptionRo) || null;
+        if (descriptionRo && descriptionRo.length > LONG_DESCRIPTION_CHARS) {
+          console.warn(`[claude] descriere lungă (${descriptionRo.length} caractere) la flag ${String(f.code)}`);
+        }
+        return {
+          code: String(f.code),
+          severity: coerceSeverity(f.severity),
+          zone: coerceZone(f.zone),
+          titleRo: cleanFlagTitle(f.titleRo ?? f.code),
+          descriptionRo,
+          legalRef: f.legalRef ?? null,
+        };
+      }),
     }));
   return {
     objects,
@@ -362,14 +388,7 @@ export async function analyzeDocuments(
       // Date din Verificare imobil = substitut al extrasului RBI (cota/grevări/suprafață).
       const ver = verificareByIndex?.[obj.objectIndex];
       if (ver) {
-        content.push({
-          type: "text",
-          text:
-            `Date din Verificare imobil (substitut extras RBI) pentru Obiect ${obj.objectIndex}: ` +
-            JSON.stringify(ver) +
-            ` (true = există, false = nu există, null = nu s-a putut verifica — necunoscut, ` +
-            `NU înseamnă „nu există”).`,
-        });
+        content.push({ type: "text", text: describeVerificare(ver, obj.objectIndex) });
       }
       for (const doc of obj.docs) {
         const b = await fileToBlock(doc);
@@ -384,13 +403,28 @@ export async function analyzeDocuments(
       return stubAnalysis(indices);
     }
 
+    const { prompt: systemPrompt, source: promptSource } = loadPrompt();
     const response = await client.messages.create({
       model: MODEL,
       max_tokens: 4096,
-      system: loadSystemPrompt(),
+      system: systemPrompt,
       messages: [{ role: "user", content }],
       output_config: { format: { type: "json_schema", schema: ANALYSIS_SCHEMA } },
     } as Anthropic.MessageCreateParamsNonStreaming);
+
+    // Только числа и отпечаток инструкции — без содержимого документов (для замера стоимости и версии §3).
+    console.log(
+      JSON.stringify({
+        evt: "dosar_analysis",
+        model: MODEL,
+        inputTokens: response.usage?.input_tokens ?? null,
+        outputTokens: response.usage?.output_tokens ?? null,
+        stopReason: response.stop_reason ?? null,
+        promptHash: instructionHash(systemPrompt),
+        promptSource,
+        files: fileCount,
+      }),
+    );
 
     const textBlock = response.content.find((b) => b.type === "text");
     if (textBlock && "text" in textBlock) {

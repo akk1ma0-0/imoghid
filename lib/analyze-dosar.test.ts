@@ -127,9 +127,10 @@ describe("инструкция Pasul 3 (docs/imoghid-reference.md)", () => {
     assert.ok(ui.includes("eCadastru.md ↗"));
     assert.ok(!/eCadastre\.md/.test(ui));
   });
-  it("подпись суммы в UI: «Prețul din contract (MDL)»", () => {
+  it("подпись суммы в UI: «Prețul din contract» без подстановки «MDL» (валюта — из документа)", () => {
     const ui = readFileSync("app/app/_components/flow/steps/Step3Verify.tsx", "utf8");
-    assert.ok(ui.includes("Prețul din contract (MDL)"));
+    assert.ok(ui.includes("Prețul din contract"));
+    assert.ok(!ui.includes("Prețul din contract (MDL)"));
     assert.ok(!ui.includes("Suma din actul de proprietate"));
   });
 });

@@ -1,5 +1,6 @@
 import type { FlagSeverity, FlagZone } from "@prisma/client";
 import type { ExtractedFields } from "@/lib/analyze/types";
+import { areasDiffer } from "@/lib/analyze/area";
 
 export type FlagInput = {
   objectIndex: number;
@@ -44,22 +45,50 @@ export function isInheritanceBasis(legalBasis: string | null | undefined): boole
   return /mosten|succesiun|testament/.test(norm(legalBasis));
 }
 
-// Извлекает долю (cotă) из значения owner_name. Claude по §3 добавляет к имени
-// «| cotă: 1/2», когда доля указана в документах. Если доли нет → null (показываем «–»).
-export function parseOwnerCota(raw: string): { name: string; cota: string | null } {
-  const m = raw.match(/cot[ăa]\s*[:=]?\s*(\d+\s*\/\s*\d+)/i);
-  const cota = m ? m[1].replace(/\s+/g, "") : null;
-  const name = raw
-    .replace(/[|·,;–-]*\s*cot[ăa]\s*[:=]?\s*\d+\s*\/\s*\d+.*/i, "")
-    .trim();
-  return { name: name || raw.trim(), cota };
+// Имя собственника без служебного хвоста, который добавляет модель: «| cotă: 1/2», «| regim: devălmășie»,
+// «| înregistrare provizorie», «(dezvoltator — …)», « — proprietar», «cotă 1.0». Режем по первому разделителю.
+export function cleanOwnerName(raw: string): string {
+  let s = (raw ?? "").trim();
+  const cut = s.search(/\s*\||\s*\(|\s+[—–]\s+|\s*·|\s*;/);
+  if (cut > 0) s = s.slice(0, cut);
+  // «ION POPESCU, cotă 1/2», «ION POPESCU cota parte 1.0», «ION regim devălmășie» (слово «cotă» без числа — это фамилия)
+  s = s.replace(/[,\s–-]+(?:cot[ăa]\s*(?:parte\s*)?[:=]?\s*\d|cota[- ]parte|regim\s*[:=]?\s*\p{L}).*$/iu, "");
+  return s.trim().replace(/[,\s]+$/, "");
 }
 
-function parseArea(s: string | null): number | null {
-  if (!s) return null;
-  const cleaned = s.replace(",", ".").replace(/[^\d.]/g, "");
-  const n = parseFloat(cleaned);
-  return Number.isFinite(n) ? n : null;
+// Пояснение к собственнику из хвоста значения («înregistrare provizorie», «dezvoltator»), без долей и режима.
+export function ownerNote(raw: string): string | null {
+  const parts = (raw ?? "").split("|").slice(1).map((x) => x.trim()).filter((x) => x && !/^(cot[ăa]|regim)/i.test(x));
+  return parts.length ? parts.join(" · ") : null;
+}
+
+// Подпись доли для экрана: «1/2» → «cotă 1/2»; devălmășie → без долей.
+export function formatCota(cota: string | null | undefined): string | null {
+  if (!cota) return null;
+  return cota === "devălmășie" ? "devălmășie (fără cote)" : `cotă ${cota}`;
+}
+
+// Юрлицо — по форме собственности в имени (после очистки хвоста). Юрлица никогда не получают «date neactualizate».
+// Короткие формы (SA, ÎI, ÎM, ÎS, ÎCS, GȚ) — только целым словом в верхнем регистре; «S.A.» с точками НЕ считается
+// (неотличимо от инициалов «S. A.»); «I.I.» — только в начале имени.
+const LEGAL_WORDS =
+  /(?<![\p{L}\p{N}])(?:S\.?R\.?L\.?|asocia[țt]ia|cooperativa|compania|funda[țt]ia|banca|societatea|[îi]ntreprinderea|[îi]ntreprindere|prim[ăa]ria|ministerul|ООО|ЗАО|ОАО|ГП|ИП|ТОО)(?![\p{L}\p{N}])/iu;
+const LEGAL_FORMS_UPPER =
+  /(?<![\p{L}\p{N}])(?:SA|BC|Î\.?[IMS]\.?|Î\.?C\.?S\.?|G\.?Ț\.?)(?![\p{L}\p{N}.])/u;
+export function isLegalEntityName(raw: string): boolean {
+  const name = cleanOwnerName(raw);
+  if (!name) return false;
+  return LEGAL_WORDS.test(name) || LEGAL_FORMS_UPPER.test(name) || /^I\.I\.\s/.test(name);
+}
+
+// Извлекает имя и долю (cotă) из owner_name. Форматы модели: «NUME | cotă: 1/2», «NUME | regim: devălmășie».
+// Дробь → «1/2»; devălmășie (без долей) → «devălmășie»; доли нет → null (показываем «–»). Десятичное «1.0» не доля.
+export function parseOwnerCota(raw: string): { name: string; cota: string | null } {
+  const frac = raw.match(/cot[ăa](?:[- ]parte)?\s*[:=]?\s*(\d+\s*\/\s*\d+)/i);
+  let cota: string | null = frac ? frac[1].replace(/\s+/g, "") : null;
+  if (!cota && /dev[ăa]lm[ăa][șşs]ie/i.test(raw)) cota = "devălmășie";
+  const name = cleanOwnerName(raw);
+  return { name: name || raw.trim(), cota };
 }
 
 // Презентация флага в UI по коду (FlagSeverity не хранит ORANGE — задаём цвет здесь).
@@ -86,22 +115,19 @@ export function generateFlags(
   const out: FlagInput[] = [];
 
   // AREA_MISMATCH (red) — площади из акта и выписки не совпадают.
-  const a1 = parseArea(fields.area_act);
-  const a2 = parseArea(fields.area_extras);
-  if (a1 !== null && a2 !== null && Math.abs(a1 - a2) > 0.05) {
+  if (areasDiffer(fields.area_act, fields.area_extras)) {
     out.push({
       objectIndex,
       code: "AREA_MISMATCH",
       severity: "RED",
       zone: "VERIFICARE_MANUALA",
       titleRo: `Discrepanță de suprafață: ${fields.area_extras} ↔ ${fields.area_act} m²`,
-      descriptionRo:
-        "Datele din extras și actul de drept nu coincid. Necesită clarificare înainte de notar.",
+      descriptionRo: "Suprafața din extras și din act nu coincide. Clarificați înainte de notar.",
     });
   }
 
-  // NOT_ACTUALIZED (amber) — хотя бы один собственник записан с инициалами.
-  const stale = fields.owner_names.filter((n) => !isAllUppercaseName(n));
+  // NOT_ACTUALIZED (amber) — хотя бы один физлицо-собственник записан с инициалами. Юрлица не флажим никогда.
+  const stale = fields.owner_names.filter((n) => !isLegalEntityName(n) && !isAllUppercaseName(cleanOwnerName(n)));
   if (stale.length > 0) {
     out.push({
       objectIndex,
@@ -109,8 +135,7 @@ export function generateFlags(
       severity: "AMBER",
       zone: "VERIFICARE_MANUALA",
       titleRo: `Date neactualizate: ${stale.join(", ")}`,
-      descriptionRo:
-        "Înregistrarea conține inițiale în loc de numele complet. Este necesară actualizarea în Cadastru înainte de tranzacție.",
+      descriptionRo: "Numele apare cu inițiale. Cereți actualizarea în Cadastru înainte de tranzacție.",
     });
   }
 
@@ -122,10 +147,8 @@ export function generateFlags(
       code: "PRIVATIZARE_CERT",
       severity: "AMBER",
       zone: "VERIFICARE_MANUALA",
-      titleRo:
-        "Verificați existența certificatului privind participanții la privatizare",
-      descriptionRo:
-        "Temeiul dreptului — Contract de vânzare-cumpărare / transmitere-primire. Este necesar să verificați existența certificatului privind participanții la privatizare.",
+      titleRo: "Certificat de privatizare de verificat",
+      descriptionRo: "Temeiul dreptului este un contract de vânzare-cumpărare / transmitere-primire. Verificați certificatul participanților la privatizare.",
     });
   }
 
@@ -137,8 +160,7 @@ export function generateFlags(
       severity: "AMBER",
       zone: "VERIFICARE_MANUALA",
       titleRo: "Vânzător — persoană juridică",
-      descriptionRo:
-        "Sunt necesare: hotărârea fondatorilor și verificarea împuternicirilor reprezentantului.",
+      descriptionRo: "Este necesară hotărârea fondatorilor.",
     });
   }
 
@@ -154,8 +176,7 @@ export function generateFlags(
         objectIndex === 1
           ? "Interdicții/grevări neidentificate"
           : `Interdicții/grevări neidentificate — Obiect ${objectIndex}`,
-      descriptionRo:
-        "Conform extras: sechestre, ipotecă, uzufruct — absente. Reverificați înainte de notar.",
+      descriptionRo: "Extrasul nu indică sechestre, ipotecă sau uzufruct. Reverificați înainte de notar.",
     });
   }
 
@@ -183,6 +204,11 @@ export function reconcileOwnerActualization<T extends OwnerObj>(obj: T): T {
     if (f.fieldName !== "owner_name" || !f.value?.trim()) continue;
     owners++;
     const name = parseOwnerCota(f.value.trim()).name;
+    if (isLegalEntityName(name)) {
+      // Юрлицо: «actualizat/neactualizat» неприменимо — ни тега, ни флага.
+      f.isActualized = null;
+      continue;
+    }
     f.isActualized = isAllUppercaseName(name);
     if (!f.isActualized) stale.push(name);
   }
@@ -195,8 +221,7 @@ export function reconcileOwnerActualization<T extends OwnerObj>(obj: T): T {
       severity: "AMBER",
       zone: "VERIFICARE_MANUALA",
       titleRo: `Date neactualizate: ${stale.join(", ")}`,
-      descriptionRo:
-        "Înregistrarea conține inițiale sau nume neactualizat în loc de numele complet. Este necesară actualizarea în Cadastru înainte de tranzacție.",
+      descriptionRo: "Numele apare cu inițiale sau incomplet. Cereți actualizarea în Cadastru înainte de tranzacție.",
       legalRef: "Legea cadastrului nr. 1543/1998",
     });
   }

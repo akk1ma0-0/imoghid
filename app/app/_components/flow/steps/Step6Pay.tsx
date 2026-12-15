@@ -9,6 +9,7 @@ import {
   MORTGAGE_BANKS,
   fmtMdl,
 } from "@/lib/calc";
+import { formatPriceOrDash } from "@/lib/analyze/amount";
 
 function num(s: string): number {
   const n = parseFloat(s.replace(/\s/g, "").replace(",", "."));
@@ -30,10 +31,12 @@ export function Step6Pay({
   const isVc = tx.dealType === "VANZARE_CUMPARARE";
 
   // Prefill prețul de cumpărare din câmpurile extrase.
-  const extractedBuy =
-    tx.extractedFields.find((f) => f.objectIndex === 1 && f.fieldName === "purchase_price")?.value ??
-    tx.calculation?.buyPrice?.toString() ??
-    "";
+  // Calculatorul lucrează în MDL: suma din contract se preia doar dacă este în MDL (sau moneda nu e indicată
+  // la analize vechi). Pentru EUR/USD nu se completează automat — agentul introduce echivalentul în MDL.
+  const priceCurrency = tx.extractedFields.find((f) => f.objectIndex === 1 && f.fieldName === "purchase_currency")?.value ?? null;
+  const foreignCurrency = priceCurrency && priceCurrency !== "MDL" ? priceCurrency : null;
+  const contractPrice = tx.extractedFields.find((f) => f.objectIndex === 1 && f.fieldName === "purchase_price")?.value ?? null;
+  const extractedBuy = (foreignCurrency ? null : contractPrice) ?? tx.calculation?.buyPrice?.toString() ?? "";
 
   const [entity, setEntity] = useState<"fiz" | "jur">("fiz");
   const [buyPrice, setBuyPrice] = useState(extractedBuy);
@@ -151,6 +154,11 @@ export function Step6Pay({
                     <div className="field-group">
                       <label>Prețul de cumpărare (MDL)</label>
                       <input type="number" value={buyPrice} onChange={(e) => setBuyPrice(e.target.value)} placeholder="430 000" />
+                      {foreignCurrency && contractPrice && (
+                        <div style={{ fontSize: 11, color: "var(--ink3)", marginTop: 4 }}>
+                          Prețul din contract: {formatPriceOrDash(contractPrice, foreignCurrency)}. Introduceți echivalentul în MDL.
+                        </div>
+                      )}
                     </div>
                     <div className="field-group">
                       <label>Prețul de vânzare (MDL)</label>

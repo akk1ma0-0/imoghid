@@ -5,8 +5,9 @@ import { requireSession, loadOwnedTransaction, notFound } from "@/lib/transactio
 import { isDemoRequest } from "@/lib/demo-guard";
 import { consumeUsage, getUsage, usageBlockResponse } from "@/lib/usage";
 import { analyzeDocuments, type VerificareImobilData } from "@/lib/claude";
-import { CAD_NO_RIGHTS_DATA_TEXT } from "@/lib/cadastru-config";
-import { isInheritanceBasis, parseOwnerCota, reconcileOwnerActualization } from "@/lib/analyze/flags";
+import { buildVerFlags } from "@/lib/analyze/ver-flags";
+import { sortFlags } from "@/lib/analyze/flag-order";
+import { isInheritanceBasis, isLegalEntityName, parseOwnerCota, reconcileOwnerActualization } from "@/lib/analyze/flags";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -90,24 +91,10 @@ export async function POST(_req: Request, { params }: Params) {
         }));
       if (efRows.length) await db.extractedField.createMany({ data: efRows });
 
-      // ── Flag-uri din Verificare imobil (substitut extras RBI) ──
-      // Три состояния: true → «există» (конкретный сигнал); null → «nu s-a putut verifica»
-      // (AMBER «necesită verificare», а НЕ «нет»); false/undefined → сигнала нет (как раньше —
-      // старые транзакции хранят только true/false и не мигрируются).
+      // ── Flag-uri din Verificare imobil (substitut extras RBI): тексты — lib/analyze/ver-flags.ts ──
       const ver = verificareByIndex?.[idx];
       if (ver) {
-        // Реестр не вернул данных о правах (пустой Rights) — текст «нет данных», а не «не смогли проверить».
-        const unk = (def: string) => (ver.drepturiFaraDate === true ? `${CAD_NO_RIGHTS_DATA_TEXT}.` : def);
-        const verFlags: { on: boolean; code: string; severity: "AMBER" | "RED"; titleRo: string; descriptionRo: string }[] = [
-          { on: ver.alteDrepturiReale === true, code: "VER_ALTE_DREPTURI", severity: "AMBER", titleRo: "Alte drepturi reale — există (Verificare imobil)", descriptionRo: "Verificarea imobilului a semnalat alte drepturi reale. Clarificați natura lor înainte de notar." },
-          { on: ver.notari === true, code: "VER_NOTARI", severity: "AMBER", titleRo: "Notări — există (Verificare imobil)", descriptionRo: "Verificarea imobilului a semnalat notări în registru. Verificați conținutul lor." },
-          { on: ver.interdictii === true, code: "VER_INTERDICTII", severity: "RED", titleRo: "Interdicții — există (Verificare imobil)", descriptionRo: "Verificarea imobilului a semnalat interdicții. Acestea pot bloca tranzacția — clarificați obligatoriu." },
-          { on: ver.alteDrepturiReale === null, code: "VER_ALTE_DREPTURI_NEVERIFICAT", severity: "AMBER", titleRo: "Alte drepturi reale — necesită verificare (Verificare imobil)", descriptionRo: unk("Verificarea imobilului nu a putut confirma dacă există alte drepturi reale. Verificați în extrasul RBI.") },
-          { on: ver.notari === null, code: "VER_NOTARI_NEVERIFICAT", severity: "AMBER", titleRo: "Notări — necesită verificare (Verificare imobil)", descriptionRo: unk("Verificarea imobilului nu a putut confirma dacă există notări. Verificați în extrasul RBI.") },
-          { on: ver.interdictii === null, code: "VER_INTERDICTII_NEVERIFICAT", severity: "AMBER", titleRo: "Interdicții — necesită verificare (Verificare imobil)", descriptionRo: unk("Verificarea imobilului nu a putut confirma dacă există interdicții. Verificați obligatoriu în extrasul RBI înainte de notar.") },
-        ];
-        for (const vf of verFlags) {
-          if (!vf.on) continue;
+        for (const vf of buildVerFlags(ver)) {
           await db.transactionFlag.create({
             data: {
               transactionId: id,
@@ -146,7 +133,8 @@ export async function POST(_req: Request, { params }: Params) {
       const ownerEntries = obj.extractedFields.filter(
         (f) => f.fieldName === "owner_name" && f.value,
       );
-      const hasLegalEntity = obj.flags.some((f) => f.code === "LEGAL_ENTITY_SELLER");
+      // Юрлицо — по форме собственности в имени каждого собственника; флаг модели покрывает единственного собственника.
+      const legalEntityFlag = obj.flags.some((f) => f.code === "LEGAL_ENTITY_SELLER");
       // Наследство → личная собственность: согласие супруга НЕ требуется (Cod civil 371(1)(b)).
       const legalBasis = obj.extractedFields.find((f) => f.fieldName === "legal_basis")?.value ?? null;
       const inherited = isInheritanceBasis(legalBasis);
@@ -167,6 +155,7 @@ export async function POST(_req: Request, { params }: Params) {
       for (const po of parsedOwners) {
         const fullName = po.name;
         const actualized = po.isActualized;
+        const hasLegalEntity = isLegalEntityName(fullName) || (legalEntityFlag && parsedOwners.length === 1);
         const existing = await db.propertyOwner.findFirst({
           where: { transactionId: id, objectIndex: idx, fullName },
         });
@@ -220,8 +209,8 @@ export async function POST(_req: Request, { params }: Params) {
           severity: "AMBER",
           zone: "VERIFICARE_MANUALA",
           code: "SCAN_PARTIAL",
-          titleRo: "Unele câmpuri nu au putut fi citite automat din document scanat.",
-          descriptionRo: "Verificați și completați manual dacă este necesar.",
+          titleRo: "Unele câmpuri nu au putut fi citite",
+          descriptionRo: "Documentul scanat este de calitate slabă. Completați manual câmpurile lipsă.",
           legalRef: null,
           legalRefUrl: null,
         },
@@ -245,7 +234,7 @@ export async function POST(_req: Request, { params }: Params) {
   const usageNow = await getUsage(sess.userId, "DOSAR_ANALYSIS");
   return NextResponse.json({
     extractedFields,
-    flags,
+    flags: sortFlags(flags),
     owners,
     escalations: analysis.escalations,
     summary: analysis.summary,
